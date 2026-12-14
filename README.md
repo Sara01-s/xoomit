@@ -1,4 +1,4 @@
-![logo](assets/logo.png)
+![logo](assets/demo.mp4)
 
 On-screen zoom and annotation tool for X11 (and XWayland), in Rust with GTK 3.
 Based on [ZoomIt](https://learn.microsoft.com/en-us/sysinternals/downloads/zoomit)
