@@ -1,4 +1,4 @@
-<video src="https://raw.githubusercontent.com/Sara01-s/xoomit/main/demo.mp4" controls muted autoplay loop height="100%" width="100%"></video>
+<video src="[https://raw.githubusercontent.com/Sara01-s/xoomit/main/demo.mp4](https://github.com/Sara01-s/xoomit/blob/main/assets/demo.mp4)" controls muted autoplay loop height="100%" width="100%"></video>
 
 On-screen zoom and annotation tool for X11 (and XWayland), in Rust with GTK 3.
 Based on [ZoomIt](https://learn.microsoft.com/en-us/sysinternals/downloads/zoomit)
