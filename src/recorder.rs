@@ -536,6 +536,9 @@ impl Recorder {
             match done {
                 Ok(()) => {
                     me.reset();
+                    if me.config.borrow().record_copy {
+                        copy_to_clipboard(&path);
+                    }
                     me.notify_saved(&path);
                 }
                 Err(e) => {
@@ -560,6 +563,28 @@ impl Recorder {
         n.add_button_with_target_value(&tr("record.open_folder"), "app.open-folder", Some(&uri.to_variant()));
         self.gtk_app.send_notification(Some("xoomit-saved"), &n);
     }
+}
+
+/// Puts the file on the clipboard the way file managers do, so it can be
+/// pasted into a chat, a mail or a folder. xoomit keeps running (tray), so it
+/// can keep serving the clipboard.
+fn copy_to_clipboard(path: &Path) {
+    let uri = gio::File::for_path(path).uri().to_string();
+    let targets = [
+        gtk::TargetEntry::new("text/uri-list", gtk::TargetFlags::empty(), 0),
+        gtk::TargetEntry::new("x-special/gnome-copied-files", gtk::TargetFlags::empty(), 1),
+        gtk::TargetEntry::new("text/plain", gtk::TargetFlags::empty(), 2),
+    ];
+    let clipboard = gtk::Clipboard::get(&gdk::SELECTION_CLIPBOARD);
+    clipboard.set_with_data(&targets, move |_, data, info| match info {
+        0 => {
+            data.set_uris(&[uri.as_str()]);
+        }
+        1 => data.set(&data.target(), 8, format!("copy\n{uri}").as_bytes()),
+        _ => {
+            data.set_text(&uri);
+        }
+    });
 }
 
 /// Runs the export ffmpeg, reporting its position (µs) in `progress`.

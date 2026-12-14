@@ -87,13 +87,48 @@ struct Zoom {
     target: f64,
     /// Theme background color, shown around the screenshot below 1x.
     background: gdk::RGBA,
+    /// `source` copied to the X server once: scaling it there is much faster
+    /// (with glamor, on the GPU) than scaling client memory every frame.
+    fast: Option<cairo::Surface>,
     /// Mirrored left to right (M) / upside down (V).
     flip_h: bool,
     flip_v: bool,
 }
 
+/// Draw mode's view rotation (Ctrl+R): the screenshot and the drawing turn
+/// together around `pivot`; the pen keeps working in the rotated view.
+#[derive(Default)]
+struct Rotation {
+    /// Radians, clockwise on screen.
+    angle: f64,
+    /// Ctrl+R pressed: the angle follows the mouse around `pivot`.
+    following: bool,
+    /// Centre of the monitor where the rotation started.
+    pivot: (f64, f64),
+    /// Angle of the mouse around `pivot`, and `angle`, when following began.
+    mouse_start: f64,
+    angle_start: f64,
+}
+
+impl Rotation {
+    fn mouse_angle(&self, p: (f64, f64)) -> f64 {
+        (p.1 - self.pivot.1).atan2(p.0 - self.pivot.0)
+    }
+
+    /// Screen position -> position in the unrotated drawing.
+    fn to_canvas(&self, p: (f64, f64)) -> (f64, f64) {
+        if self.angle == 0.0 {
+            return p;
+        }
+        let (s, c) = (-self.angle).sin_cos();
+        let (dx, dy) = (p.0 - self.pivot.0, p.1 - self.pivot.1);
+        (self.pivot.0 + dx * c - dy * s, self.pivot.1 + dx * s + dy * c)
+    }
+}
+
 struct State {
     mode: Mode,
+    rot: Rotation,
     canvas: Canvas,
     tab_down: bool,
     /// Eraser tool selected (E).
@@ -104,6 +139,8 @@ struct State {
     cursor: Option<(f64, f64)>,
     /// Background for draw mode (the raw screenshot, or the frozen zoomed view).
     screenshot: Option<cairo::ImageSurface>,
+    /// `screenshot` copied to the X server, for painting it quickly.
+    screenshot_fast: Option<cairo::Surface>,
     background: Background,
     zoom: Zoom,
     /// A tick callback is running to animate the zoom level / flashlight.
@@ -131,12 +168,14 @@ impl Overlay {
     pub fn new(config: SharedConfig) -> Self {
         let state = Rc::new(RefCell::new(State {
             mode: Mode::Draw { from_zoom: false },
+            rot: Rotation::default(),
             canvas: Canvas::new(),
             tab_down: false,
             eraser: false,
             typing: false,
             cursor: None,
             screenshot: None,
+            screenshot_fast: None,
             background: Background::Screenshot,
             zoom: Zoom {
                 source: None,
@@ -145,6 +184,7 @@ impl Overlay {
                 level: 1.0,
                 target: 1.0,
                 background: gdk::RGBA::BLACK,
+                fast: None,
                 flip_h: false,
                 flip_v: false,
             },
@@ -185,13 +225,26 @@ impl Overlay {
                 let mut s = st.borrow_mut();
                 cr.set_operator(cairo::Operator::Source);
                 if s.mode == Mode::Zoom {
-                    if let Some(src) = &s.zoom.source {
+                    let src = s.zoom.fast.as_ref().or(s.zoom.source.as_deref());
+                    if let Some(src) = src {
                         paint_zoomed(cr, src, &s.zoom);
                     }
                     paint_flashlight(cr, &s);
                     return Propagation::Proceed;
                 }
-                match (s.background, &s.screenshot) {
+                let rotated = s.rot.angle != 0.0;
+                if rotated {
+                    // The turned picture leaves the corners bare.
+                    cr.set_source_rgb(0.08, 0.08, 0.08);
+                    cr.paint().ok();
+                    cr.save().ok();
+                    cr.set_operator(cairo::Operator::Over);
+                    cr.translate(s.rot.pivot.0, s.rot.pivot.1);
+                    cr.rotate(s.rot.angle);
+                    cr.translate(-s.rot.pivot.0, -s.rot.pivot.1);
+                }
+                let shot = s.screenshot_fast.as_ref().or(s.screenshot.as_deref());
+                match (s.background, shot) {
                     (Background::Screenshot, Some(shot)) => {
                         cr.set_source_surface(shot, 0.0, 0.0).ok();
                     }
@@ -204,7 +257,12 @@ impl Overlay {
                 s.canvas.render(cr, ww, wh);
                 if s.typing {
                     s.canvas.render_caret(cr);
-                } else if let Some(pos) = s.cursor {
+                }
+                if rotated {
+                    cr.restore().ok();
+                    cr.set_operator(cairo::Operator::Over);
+                }
+                if let Some(pos) = s.cursor.filter(|_| !s.typing) {
                     paint_indicator(cr, &s, pos);
                 }
                 Propagation::Proceed
@@ -225,9 +283,27 @@ impl Overlay {
                     (Mode::Zoom, 3) => exit(w, &mut st.borrow_mut()),
                     (Mode::Draw { .. }, 1) => {
                         let mut s = st.borrow_mut();
+                        // A click while the view follows the mouse just fixes the rotation.
+                        if std::mem::take(&mut s.rot.following) {
+                            return Propagation::Stop;
+                        }
                         finish_text(&mut s);
                         let tool = tool_for(ev.state(), s.tab_down, s.eraser);
-                        s.canvas.begin(tool, ev.position());
+                        let p = s.rot.to_canvas(ev.position());
+                        s.canvas.begin(tool, p);
+                        w.queue_draw();
+                    }
+                    // Ctrl+Shift + right button: arrow whose head follows the pointer.
+                    (Mode::Draw { .. }, 3)
+                        if ev.state().contains(gdk::ModifierType::SHIFT_MASK | gdk::ModifierType::CONTROL_MASK) =>
+                    {
+                        let mut s = st.borrow_mut();
+                        if s.rot.following {
+                            return Propagation::Stop;
+                        }
+                        finish_text(&mut s);
+                        let p = s.rot.to_canvas(ev.position());
+                        s.canvas.begin(Tool::ArrowHead, p);
                         w.queue_draw();
                     }
                     (Mode::Draw { from_zoom }, 3) => {
@@ -246,16 +322,28 @@ impl Overlay {
                 match s.mode {
                     Mode::Zoom => {
                         s.zoom.pointer = ev.position();
-                        w.queue_draw();
+                        // Zoomed out the view is centred and doesn't follow the
+                        // mouse: only the flashlight needs a repaint then.
+                        if s.zoom.level >= 1.0 || s.flashlight.shadow > 0.0 {
+                            queue_monitor(w, &s);
+                        }
                     }
                     Mode::Draw { .. } => {
                         let old = s.cursor.replace(ev.position());
                         let r = indicator_radius(&s);
-                        if ev.state().contains(gdk::ModifierType::BUTTON1_MASK) {
+                        if s.rot.following {
+                            let turn = s.rot.mouse_angle(ev.position()) - s.rot.mouse_start;
+                            s.rot.angle = s.rot.angle_start + turn;
+                            w.queue_draw();
+                        } else if ev.state().contains(gdk::ModifierType::BUTTON1_MASK)
+                            || (ev.state().contains(gdk::ModifierType::BUTTON3_MASK)
+                                && s.canvas.current_tool() == Some(Tool::ArrowHead))
+                        {
                             let tool = tool_for(ev.state(), s.tab_down, s.eraser);
                             let before = (s.canvas.current_tool(), s.canvas.current_bounds());
-                            s.canvas.update(tool, ev.position());
-                            if before.0 != Some(tool) {
+                            let p = s.rot.to_canvas(ev.position());
+                            s.canvas.update(tool, p);
+                            if before.0 != Some(tool) || s.rot.angle != 0.0 {
                                 w.queue_draw();
                             } else {
                                 // Only what changed: the old and new shape, or the new segment.
@@ -282,7 +370,8 @@ impl Overlay {
             let st = state.clone();
             win.connect_button_release_event(move |w, ev| {
                 let mut s = st.borrow_mut();
-                if ev.button() == 1 && matches!(s.mode, Mode::Draw { .. }) {
+                let arrow = ev.button() == 3 && s.canvas.current_tool() == Some(Tool::ArrowHead);
+                if (ev.button() == 1 || arrow) && matches!(s.mode, Mode::Draw { .. }) {
                     s.canvas.end();
                     w.queue_draw();
                 }
@@ -466,12 +555,29 @@ impl Overlay {
                 }
 
                 match ch {
+                    // Ctrl+R: the view turns with the mouse until Ctrl+R or a click.
+                    // Ctrl+Shift+R: back to upright.
+                    Some('r') if ctrl => {
+                        if ev.state().contains(gdk::ModifierType::SHIFT_MASK) {
+                            s.rot = Rotation::default();
+                        } else if s.rot.following {
+                            s.rot.following = false;
+                        } else {
+                            let pos = s.cursor.or_else(pointer_position).unwrap_or((0.0, 0.0));
+                            if s.rot.angle == 0.0 {
+                                s.rot.pivot = monitor_center(pos);
+                            }
+                            s.rot.following = true;
+                            s.rot.angle_start = s.rot.angle;
+                            s.rot.mouse_start = s.rot.mouse_angle(pos);
+                        }
+                    }
                     Some('z') if ctrl => s.canvas.undo(),
                     Some('y') if ctrl => s.canvas.redo(),
                     Some('e') => s.eraser = !s.eraser,
                     Some('t') => {
                         im.reset();
-                        start_text(&mut s);
+                        start_text(&mut s, ctrl);
                     }
                     _ if key == k::Delete || key == k::KP_Delete => s.canvas.clear(),
                     Some('w') => s.background = toggle_bg(s.background, Background::Whiteboard),
@@ -546,12 +652,17 @@ impl Overlay {
         {
             let mut s = self.state.borrow_mut();
             apply_config(&mut s);
+            s.rot = Rotation::default();
             s.mode = Mode::Draw { from_zoom: false };
             s.screenshot = Some(shot);
             s.background = Background::Screenshot;
             s.cursor = pointer_position();
         }
         self.show(w, h);
+        {
+            let mut s = self.state.borrow_mut();
+            s.screenshot_fast = s.screenshot.as_ref().and_then(|i| upload(&self.window, i));
+        }
         update_cursor(&self.window, &self.state.borrow());
     }
 
@@ -585,11 +696,16 @@ impl Overlay {
                 level: 1.0,
                 target: start,
                 background: theme_background(&self.window),
+                fast: None,
                 flip_h: false,
                 flip_v: false,
             };
         }
         self.show(w, h);
+        {
+            let mut s = self.state.borrow_mut();
+            s.zoom.fast = s.zoom.source.as_ref().and_then(|i| upload(&self.window, i));
+        }
         update_cursor(&self.window, &self.state.borrow());
         start_animation(&self.window, &self.state);
     }
@@ -609,14 +725,20 @@ impl Overlay {
 /// Paints `src` with the zoom's monitor magnified. ZoomIt-style panning: the
 /// pointer's relative position inside the monitor picks the same relative
 /// position of the magnified image, so moving to an edge reveals that edge.
-fn paint_zoomed(cr: &cairo::Context, src: &cairo::ImageSurface, z: &Zoom) {
-    // Other monitors keep showing the plain screenshot.
-    cr.set_source_surface(src, 0.0, 0.0).ok();
-    cr.paint().ok();
-
+fn paint_zoomed(cr: &cairo::Context, src: &cairo::Surface, z: &Zoom) {
     let m = &z.monitor;
     let (mx, my) = (m.x() as f64, m.y() as f64);
     let (mw, mh) = (m.width() as f64, m.height() as f64);
+
+    // Other monitors keep showing the plain screenshot (only painted where
+    // they are, and usually clipped away: zoom redraws just its monitor).
+    cr.save().ok();
+    cr.rectangle(-1e5, -1e5, 2e5, 2e5);
+    cr.rectangle(mx, my, mw, mh);
+    cr.set_fill_rule(cairo::FillRule::EvenOdd);
+    cr.set_source_surface(src, 0.0, 0.0).ok();
+    cr.fill().ok();
+    cr.restore().ok();
     // Zoomed in, the point under the pointer stays under it; zoomed out, the
     // screenshot stays centred. Both are the plain screenshot at 1x.
     let (mut px, mut py) = if z.level >= 1.0 {
@@ -653,7 +775,10 @@ fn paint_zoomed(cr: &cairo::Context, src: &cairo::ImageSurface, z: &Zoom) {
     cr.scale(z.level, z.level);
     cr.translate(-ox, -oy);
     cr.set_source_surface(src, 0.0, 0.0).ok();
-    cr.source().set_filter(cairo::Filter::Good);
+    // Enlarging, bilinear is as smooth as "good" and much cheaper; shrinking
+    // needs "good" to avoid shimmering.
+    let filter = if z.level >= 1.0 { cairo::Filter::Bilinear } else { cairo::Filter::Good };
+    cr.source().set_filter(filter);
     // Only this monitor's part of the screenshot (zoomed out, the rest is
     // the background, not the neighbouring monitor).
     cr.rectangle(mx, my, mw, mh);
@@ -680,7 +805,7 @@ fn start_animation(w: &gtk::Window, st: &Shared) {
         if !s.config.borrow().zoom_animate {
             s.zoom.level = s.zoom.target;
         }
-        w.queue_draw();
+        queue_monitor(w, &s);
         if s.zoom.level == s.zoom.target && s.flashlight.settled() {
             return;
         }
@@ -722,7 +847,7 @@ fn start_animation(w: &gtk::Window, st: &Shared) {
             fl.speed = 0.0;
         }
 
-        w.queue_draw();
+        queue_monitor(w, &s);
         if s.zoom.level == s.zoom.target && s.flashlight.settled() {
             s.animating = false;
             glib::ControlFlow::Break
@@ -742,13 +867,38 @@ fn paint_flashlight(cr: &cairo::Context, s: &State) {
     cr.save().ok();
     cr.set_operator(cairo::Operator::Over);
     cr.new_path();
-    cr.rectangle(0.0, 0.0, 1e6, 1e6);
+    let m = &s.zoom.monitor;
+    cr.rectangle(m.x() as f64, m.y() as f64, m.width() as f64, m.height() as f64);
     cr.new_sub_path();
     cr.arc(x, y, fl.radius * s.zoom.level, 0.0, 2.0 * std::f64::consts::PI);
     cr.set_fill_rule(cairo::FillRule::EvenOdd);
     cr.set_source_rgba(0.0, 0.0, 0.0, fl.shadow);
     cr.fill().ok();
     cr.restore().ok();
+}
+
+/// Zoom only changes its own monitor: repaint just that.
+fn queue_monitor(w: &gtk::Window, s: &State) {
+    if s.mode == Mode::Zoom {
+        let m = &s.zoom.monitor;
+        w.queue_draw_area(m.x(), m.y(), m.width(), m.height());
+    } else {
+        w.queue_draw();
+    }
+}
+
+/// Copies an image to the X server, next to the window, so painting it
+/// (and scaling it) is done there instead of in our memory.
+fn upload(w: &gtk::Window, img: &cairo::ImageSurface) -> Option<cairo::Surface> {
+    let gw = w.window()?;
+    let surf = gw.create_similar_surface(cairo::Content::Color, img.width(), img.height())?;
+    let cr = cairo::Context::new(&surf).ok()?;
+    cr.set_operator(cairo::Operator::Source);
+    cr.set_source_surface(img, 0.0, 0.0).ok()?;
+    cr.paint().ok()?;
+    drop(cr);
+    surf.flush();
+    Some(surf)
 }
 
 /// The GTK theme's window background (Arc-Dark: #383c4a), for zooming out.
@@ -779,9 +929,11 @@ fn freeze_zoom(w: &gtk::Window, st: &Shared) {
         return;
     };
     s.zoom.target = s.zoom.level; // stop any running animation where it is
+    s.screenshot_fast = upload(w, &frozen);
     s.screenshot = Some(frozen);
     s.background = Background::Screenshot;
     s.mode = Mode::Draw { from_zoom: true };
+    s.rot = Rotation::default();
     s.cursor = pointer_position();
     update_cursor(w, &s);
     w.queue_draw();
@@ -796,9 +948,11 @@ fn leave_draw(w: &gtk::Window, st: &Shared, from_zoom: bool) {
         return;
     }
     s.canvas.clear();
+    s.rot = Rotation::default();
     s.tab_down = false;
     s.typing = false;
     s.screenshot = None;
+    s.screenshot_fast = None;
     s.mode = Mode::Zoom;
     s.cursor = None;
     if let Some(p) = pointer_position() {
@@ -849,6 +1003,15 @@ fn hide_frame(shot: &cairo::ImageSurface, frame: gdk::Rectangle, inner: gdk::Rec
     shot.flush();
 }
 
+/// Centre of the monitor under `p` (root window coordinates).
+fn monitor_center(p: (f64, f64)) -> (f64, f64) {
+    gdk::Display::default()
+        .and_then(|d| d.monitor_at_point(p.0 as i32, p.1 as i32))
+        .map(|m| m.geometry())
+        .map(|g| (g.x() as f64 + g.width() as f64 / 2.0, g.y() as f64 + g.height() as f64 / 2.0))
+        .unwrap_or(p)
+}
+
 /// Pointer position in root window coordinates.
 pub(crate) fn pointer_position() -> Option<(f64, f64)> {
     let pointer = gdk::Display::default()?.default_seat()?.pointer()?;
@@ -889,12 +1052,15 @@ fn exit(w: &gtk::Window, s: &mut State) {
         seat.ungrab();
     }
     s.canvas.clear();
+    s.rot = Rotation::default();
     s.tab_down = false;
     s.eraser = false;
     s.typing = false;
     s.cursor = None;
     s.screenshot = None;
+    s.screenshot_fast = None;
     s.zoom.source = None;
+    s.zoom.fast = None;
     s.background = Background::Screenshot;
     s.flashlight.on = false;
     s.flashlight.f_down = false;
@@ -930,11 +1096,12 @@ fn toggle_bg(current: Background, wanted: Background) -> Background {
 }
 
 /// T: start typing at the pointer, in the current color.
-fn start_text(s: &mut State) {
+fn start_text(s: &mut State, right: bool) {
     let Some(pos) = s.cursor.or_else(pointer_position) else { return };
+    let pos = s.rot.to_canvas(pos);
     s.eraser = false;
     s.typing = true;
-    s.canvas.begin(Tool::Text, pos);
+    s.canvas.begin_text(pos, right);
 }
 
 /// Commits the text being typed (empty text is dropped).
@@ -1014,6 +1181,11 @@ fn tool_for(mods: gdk::ModifierType, tab_down: bool, eraser: bool) -> Tool {
         Tool::Eraser
     } else if tab_down {
         Tool::Ellipse
+    } else if mods.contains(gdk::ModifierType::BUTTON3_MASK) {
+        // Only an arrow drag (Ctrl+Shift + right button) can start with this button.
+        Tool::ArrowHead
+    } else if mods.contains(gdk::ModifierType::SHIFT_MASK | gdk::ModifierType::CONTROL_MASK) {
+        Tool::Arrow
     } else if mods.contains(gdk::ModifierType::SHIFT_MASK) {
         Tool::Line
     } else if mods.contains(gdk::ModifierType::CONTROL_MASK) {

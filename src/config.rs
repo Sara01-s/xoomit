@@ -76,6 +76,8 @@ pub struct Config {
     pub record_folder: String,
     /// Extension picked last time in the save dialog ("mp4", "webm", "mkv", "gif").
     pub record_format: String,
+    /// Also put the saved file on the clipboard, to paste it into a chat or a file manager.
+    pub record_copy: bool,
 }
 
 impl Default for Config {
@@ -100,6 +102,7 @@ impl Default for Config {
             record_fps: 30,
             record_folder: String::new(),
             record_format: "mp4".into(),
+            record_copy: false,
         }
     }
 }
@@ -143,6 +146,9 @@ impl Config {
         }
         if let Some(v) = s("record", "format").filter(|v| crate::recorder::Format::from_ext(v).is_some()) {
             c.record_format = v;
+        }
+        if let Ok(v) = kf.boolean("record", "copy_to_clipboard") {
+            c.record_copy = v;
         }
         if let Ok(v) = kf.double("zoom", "start") {
             c.zoom_start = v.clamp(1.25, 8.0);
@@ -217,6 +223,7 @@ impl Config {
         kf.set_integer("record", "fps", self.record_fps as i32);
         kf.set_string("record", "folder", &self.record_folder);
         kf.set_string("record", "format", &self.record_format);
+        kf.set_boolean("record", "copy_to_clipboard", self.record_copy);
         let theme = match self.theme {
             Theme::ArcDark => "arc-dark",
             Theme::ArcLight => "arc-light",

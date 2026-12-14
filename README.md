@@ -75,14 +75,18 @@ corrects them at every start if the binary moved.
 | Esc / right click | Leave draw mode (drawing is discarded) |
 | Left drag | Pen |
 | Shift + drag | Line |
+| Ctrl+Shift + drag | Arrow (the head is at the start point) |
+| Ctrl+Shift + right-drag | Arrow whose head follows the pointer |
 | Ctrl + drag | Rectangle |
 | Tab (held) + drag | Ellipse |
 | r g b o y p | Color |
 | Mouse wheel | Pen / shape width, or eraser radius (shown by the circle at the pointer) |
+| Ctrl+R / Ctrl+Shift+R (draw) | Turn the view with the mouse (Ctrl+R again or a click fixes it) / back to upright |
 | Ctrl+Z / Ctrl+Y | Undo / redo |
 | e | Eraser on / off (picking a color also leaves it) |
 | Delete | Erase everything |
 | t | Type text at the pointer (current color). Enter = new line, Backspace, wheel = font size, Esc or click = done |
+| Ctrl+T | Same, right-aligned: the pointer is where every line ends |
 | w / k | Whiteboard / blackboard (press again for the screenshot) |
 | Ctrl+5 (global) | Record the monitor under the pointer / stop and save |
 | Ctrl+Shift+5 (global) | Pick an area and record it / stop and save |

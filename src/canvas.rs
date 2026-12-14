@@ -1,5 +1,10 @@
-//! Drawing model: a list of vector strokes (no bitmaps), so undo/redo is
-//! just moving strokes between two Vecs.
+//! Drawing model: a list of vector strokes, so undo/redo is just moving
+//! strokes between two Vecs.
+//!
+//! For speed, finished strokes are cached in a transparent layer (the eraser
+//! clears it, never the background), and the pen and eraser add only their
+//! newest segment to it on each mouse move. Only undo, redo, clearing or a
+//! tool change in the middle of a drag redraw the whole layer.
 
 use std::f64::consts::PI;
 
@@ -9,6 +14,10 @@ pub type Rgba = (f64, f64, f64, f64);
 pub enum Tool {
     Pen,
     Line,
+    /// A line with the arrow head at the start point (`points[0]`).
+    Arrow,
+    /// Like `Arrow`, but the head is at the end, following the pointer.
+    ArrowHead,
     Rect,
     Ellipse,
     /// Freehand, but clears what it touches instead of painting.
@@ -30,6 +39,12 @@ impl Default for Font {
         Self { family: "Sans".into(), bold: true, italic: false }
     }
 }
+/// Arrow head barbs: length for a line width, and angle from the shaft.
+fn arrow_head_len(width: f64) -> f64 {
+    (width * 4.0).max(18.0)
+}
+const ARROW_SPREAD: f64 = 28.0 * PI / 180.0;
+
 /// Line spacing for multi-line text, as a multiple of the font size.
 const LINE_SPACING: f64 = 1.2;
 
@@ -42,11 +57,51 @@ pub struct Stroke {
     pub points: Vec<(f64, f64)>,
     /// Only used by `Tool::Text`; lines separated by '\n'.
     pub text: String,
+    /// Text only: `points[0]` is the top-right corner and every line ends at it.
+    pub align_right: bool,
     pub font: Font,
 }
 
 impl Stroke {
+    /// Pen and eraser: drawn point by point.
+    pub fn is_freehand(&self) -> bool {
+        matches!(self.tool, Tool::Pen | Tool::Eraser)
+    }
+
+    /// Strokes the points from `from` on (with the segment that joins them to
+    /// the point before). All colors are opaque, so drawing a freehand stroke
+    /// in pieces looks the same as drawing it at once.
+    fn render_freehand(&self, cr: &cairo::Context, from: usize) {
+        let pts = &self.points;
+        if pts.is_empty() || from >= pts.len() {
+            return;
+        }
+        cr.save().ok();
+        if self.tool == Tool::Eraser {
+            cr.set_operator(cairo::Operator::Clear);
+        } else {
+            cr.set_operator(cairo::Operator::Over);
+            let (r, g, b, a) = self.color;
+            cr.set_source_rgba(r, g, b, a);
+        }
+        cr.set_line_width(self.width);
+        cr.set_line_cap(cairo::LineCap::Round);
+        cr.set_line_join(cairo::LineJoin::Round);
+        let start = from.saturating_sub(1);
+        cr.move_to(pts[start].0, pts[start].1);
+        // A single point still draws a dot thanks to the round cap.
+        for p in &pts[start..] {
+            cr.line_to(p.0, p.1);
+        }
+        cr.stroke().ok();
+        cr.restore().ok();
+    }
+
     pub fn render(&self, cr: &cairo::Context) {
+        if self.is_freehand() {
+            self.render_freehand(cr, 0);
+            return;
+        }
         let Some(&first) = self.points.first() else { return };
         let last = *self.points.last().unwrap();
         cr.save().ok();
@@ -57,7 +112,12 @@ impl Stroke {
             let ascent = cr.font_extents().map(|e| e.ascent()).unwrap_or(self.width);
             for (i, line) in self.text.split('\n').enumerate() {
                 let y = first.1 + ascent + i as f64 * self.width * LINE_SPACING;
-                cr.move_to(first.0, y);
+                let x = if self.align_right {
+                    first.0 - cr.text_extents(line).map(|e| e.x_advance()).unwrap_or(0.0)
+                } else {
+                    first.0
+                };
+                cr.move_to(x, y);
                 cr.show_text(line).ok();
             }
             cr.restore().ok();
@@ -75,19 +135,28 @@ impl Stroke {
         cr.set_line_join(cairo::LineJoin::Round);
 
         match self.tool {
-            Tool::Pen | Tool::Eraser => {
-                cr.move_to(first.0, first.1);
-                // A single point still draws a dot thanks to the round cap.
-                for p in &self.points[1..] {
-                    cr.line_to(p.0, p.1);
-                }
-                if self.points.len() == 1 {
-                    cr.line_to(first.0, first.1);
-                }
-            }
+            Tool::Pen | Tool::Eraser => unreachable!("handled above"),
             Tool::Line => {
                 cr.move_to(first.0, first.1);
                 cr.line_to(last.0, last.1);
+            }
+            Tool::Arrow | Tool::ArrowHead => {
+                // The tip is where the head goes, the tail the other end.
+                let (tip, tail) = if self.tool == Tool::Arrow { (first, last) } else { (last, first) };
+                cr.move_to(first.0, first.1);
+                cr.line_to(last.0, last.1);
+                let (dx, dy) = (tail.0 - tip.0, tail.1 - tip.1);
+                let len = dx.hypot(dy);
+                if len > 1.0 {
+                    // Two barbs from the tip back along the line.
+                    let head = arrow_head_len(self.width).min(len);
+                    let angle = dy.atan2(dx);
+                    for side in [-1.0, 1.0] {
+                        let a = angle + side * ARROW_SPREAD;
+                        cr.move_to(tip.0, tip.1);
+                        cr.line_to(tip.0 + head * a.cos(), tip.1 + head * a.sin());
+                    }
+                }
             }
             Tool::Rect => {
                 cr.rectangle(first.0, first.1, last.0 - first.0, last.1 - first.1);
@@ -124,7 +193,15 @@ pub struct Canvas {
     pub eraser_size: f64,
     pub font_size: f64,
     pub font: Font,
+    /// Cache of `strokes[..committed]` (plus the freehand stroke being drawn).
+    layer: Option<cairo::ImageSurface>,
+    committed: usize,
+    /// Points of the freehand stroke being drawn that are already in `layer`.
+    live_drawn: usize,
 }
+
+/// A rectangle (x, y, width, height) in window pixels.
+pub type Bounds = (i32, i32, i32, i32);
 
 impl Canvas {
     pub fn new() -> Self {
@@ -137,32 +214,114 @@ impl Canvas {
             eraser_size: 30.0,
             font_size: 36.0,
             font: Font::default(),
+            layer: None,
+            committed: 0,
+            live_drawn: 0,
         }
+    }
+
+    /// The layer no longer matches the strokes: redraw it all on next render.
+    fn invalidate(&mut self) {
+        self.committed = 0;
+        self.live_drawn = 0;
+        if let Some(l) = &self.layer {
+            if let Ok(cr) = cairo::Context::new(l) {
+                cr.set_operator(cairo::Operator::Clear);
+                cr.paint().ok();
+            }
+        }
+    }
+
+    /// The layer holds every finished stroke.
+    fn layer_ready(&self) -> bool {
+        self.layer.is_some() && self.committed == self.strokes.len()
+    }
+
+    /// Adds the new points of the freehand stroke being drawn to the layer.
+    fn draw_live(&mut self) {
+        if !self.layer_ready() {
+            return;
+        }
+        let (Some(layer), Some(cur)) = (&self.layer, &self.current) else { return };
+        if !cur.is_freehand() || self.live_drawn >= cur.points.len() {
+            return;
+        }
+        if let Ok(cr) = cairo::Context::new(layer) {
+            cur.render_freehand(&cr, self.live_drawn);
+            self.live_drawn = cur.points.len();
+        }
+    }
+
+    /// Area to repaint for the stroke being drawn: the newest segment of a
+    /// freehand stroke, or the whole shape.
+    pub fn current_bounds(&self) -> Option<Bounds> {
+        let cur = self.current.as_ref()?;
+        if cur.tool == Tool::Text {
+            return None;
+        }
+        let pts = &cur.points;
+        let pts = if cur.is_freehand() { &pts[pts.len().saturating_sub(2)..] } else { &pts[..] };
+        let mut pad = cur.width / 2.0 + 3.0;
+        if matches!(cur.tool, Tool::Arrow | Tool::ArrowHead) {
+            pad += arrow_head_len(cur.width);
+        }
+        let (mut x0, mut y0, mut x1, mut y1) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
+        for &(x, y) in pts {
+            x0 = x0.min(x);
+            y0 = y0.min(y);
+            x1 = x1.max(x);
+            y1 = y1.max(y);
+        }
+        let (x0, y0) = ((x0 - pad).floor() as i32, (y0 - pad).floor() as i32);
+        let (x1, y1) = ((x1 + pad).ceil() as i32, (y1 + pad).ceil() as i32);
+        Some((x0, y0, x1 - x0, y1 - y0))
+    }
+
+    /// Starts typing text at `p`; `right`: `p` is where every line ends.
+    pub fn begin_text(&mut self, p: (f64, f64), right: bool) {
+        self.begin(Tool::Text, p);
+        if let Some(s) = self.current.as_mut() {
+            s.align_right = right;
+        }
+    }
+
+    /// Tool of the stroke being drawn.
+    pub fn current_tool(&self) -> Option<Tool> {
+        self.current.as_ref().map(|s| s.tool)
     }
 
     pub fn begin(&mut self, tool: Tool, p: (f64, f64)) {
         self.redo.clear();
+        self.live_drawn = 0;
         self.current = Some(Stroke {
             tool,
             color: self.color,
             width: self.size_for(tool),
             points: vec![p],
             text: String::new(),
+            align_right: false,
             font: self.font.clone(),
         });
     }
 
     /// The tool can change mid-drag (e.g. user presses Shift), so it is passed every time.
     pub fn update(&mut self, tool: Tool, p: (f64, f64)) {
-        if let Some(s) = self.current.as_mut() {
-            s.tool = tool;
-            if matches!(tool, Tool::Pen | Tool::Eraser) {
-                s.points.push(p);
-            } else {
-                s.points.truncate(1);
-                s.points.push(p);
-            }
+        let Some(s) = self.current.as_mut() else { return };
+        let was_drawn = s.is_freehand() && self.live_drawn > 0;
+        let changed = s.tool != tool;
+        s.tool = tool;
+        if s.is_freehand() {
+            s.points.push(p);
+        } else {
+            s.points.truncate(1);
+            s.points.push(p);
         }
+        // E.g. Shift pressed mid-drag: the pen became a line, take the pen
+        // part back out of the layer.
+        if changed && was_drawn {
+            self.invalidate();
+        }
+        self.draw_live();
     }
 
     /// Diameter / line width used by `tool`.
@@ -217,7 +376,8 @@ impl Canvas {
         cr.save().ok();
         set_font(cr, &s.font, s.width);
         let advance = cr.text_extents(last).map(|e| e.x_advance()).unwrap_or(0.0);
-        let x = x0 + advance + s.width * 0.08;
+        // Right-aligned lines end at the anchor, so the caret sits just after it.
+        let x = if s.align_right { x0 } else { x0 + advance } + s.width * 0.08;
         let top = y0 + (lines - 1) as f64 * s.width * LINE_SPACING;
         let (r, g, b, a) = s.color;
         cr.set_source_rgba(r, g, b, a);
@@ -229,17 +389,25 @@ impl Canvas {
     }
 
     pub fn end(&mut self) {
+        self.draw_live();
         if let Some(s) = self.current.take() {
+            // Already in the layer if it was drawn live.
+            let in_layer = s.is_freehand() && self.layer_ready() && self.live_drawn == s.points.len();
             // Pressing T and leaving without typing leaves nothing behind.
             if s.tool != Tool::Text || !s.text.is_empty() {
                 self.strokes.push(s);
+                if in_layer {
+                    self.committed += 1;
+                }
             }
         }
+        self.live_drawn = 0;
     }
 
     pub fn undo(&mut self) {
         if let Some(s) = self.strokes.pop() {
             self.redo.push(s);
+            self.invalidate();
         }
     }
 
@@ -253,17 +421,36 @@ impl Canvas {
         self.strokes.clear();
         self.redo.clear();
         self.current = None;
+        self.invalidate();
     }
 
-    /// Strokes are drawn on their own transparent layer so the eraser can
-    /// clear them without touching the background underneath.
-    pub fn render(&self, cr: &cairo::Context) {
-        cr.push_group();
-        for s in self.strokes.iter().chain(self.current.iter()) {
-            s.render(cr);
+    /// Paints the drawing on a `width` x `height` window. Strokes live on their
+    /// own transparent layer so the eraser can clear them without touching
+    /// the background underneath.
+    pub fn render(&mut self, cr: &cairo::Context, width: i32, height: i32) {
+        let size_ok = self.layer.as_ref().is_some_and(|l| l.width() == width && l.height() == height);
+        if !size_ok {
+            self.layer = cairo::ImageSurface::create(cairo::Format::ARgb32, width, height).ok();
+            self.committed = 0;
+            self.live_drawn = 0;
         }
-        cr.pop_group_to_source().ok();
+        let Some(layer) = self.layer.clone() else { return };
+        if let Ok(lc) = cairo::Context::new(&layer) {
+            // Finished strokes not in the layer yet (or all of them after an undo).
+            for s in &self.strokes[self.committed.min(self.strokes.len())..] {
+                s.render(&lc);
+            }
+            self.committed = self.strokes.len();
+        }
+        self.draw_live();
+        layer.flush();
+
+        cr.set_source_surface(&layer, 0.0, 0.0).ok();
         cr.paint().ok();
+        // Shapes and text being made change completely on each move: drawn on top.
+        if let Some(cur) = self.current.as_ref().filter(|c| !c.is_freehand()) {
+            cur.render(cr);
+        }
     }
 }
 

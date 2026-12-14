@@ -218,11 +218,14 @@ fn draw_page(app: &Rc<App>) -> (gtk::ScrolledWindow, gtk::Image) {
         &[
             ("draw.ctl.pen", &["@key.drag"], ""),
             ("draw.ctl.line", &["@key.shift+@key.drag"], ""),
+            ("draw.ctl.arrow", &["Ctrl+@key.shift+@key.drag"], ""),
+            ("draw.ctl.arrow_head", &["Ctrl+@key.shift+@key.right_click"], ""),
             ("draw.ctl.rect", &["Ctrl+@key.drag"], ""),
             ("draw.ctl.ellipse", &["Tab+@key.drag"], ""),
             ("draw.ctl.eraser", &["E"], ""),
             ("draw.ctl.size", &["@key.wheel"], ""),
             ("draw.ctl.color", &["R", "G", "B", "O", "Y", "P"], ""),
+            ("draw.ctl.rotate", &["Ctrl+R", "Ctrl+Shift+R"], "/"),
             ("draw.ctl.undo", &["Ctrl+Z", "Ctrl+Y"], "/"),
             ("draw.ctl.boards", &["W", "K"], OR),
             ("draw.ctl.clear", &["@key.delete"], ""),
@@ -259,6 +262,7 @@ fn text_page(app: &Rc<App>) -> gtk::ScrolledWindow {
         &page,
         &[
             ("text.ctl.start", &["T"], ""),
+            ("text.ctl.start_right", &["Ctrl+T"], ""),
             ("text.ctl.newline", &["@key.enter"], ""),
             ("text.ctl.backspace", &["@key.backspace"], ""),
             ("text.ctl.size", &["@key.wheel"], ""),
@@ -363,10 +367,21 @@ fn record_page(app: &Rc<App>) -> (gtk::ScrolledWindow, [gtk::Image; 2], gtk::Swi
             }
         });
     }
+    let copy = switch(app.config.borrow().record_copy);
+    {
+        let app = app.clone();
+        copy.connect_active_notify(move |s| {
+            app.config.borrow_mut().record_copy = s.is_active();
+            app.save();
+        });
+    }
     group(
         &page,
         &tr("record.saving_group"),
-        &[row(&tr("record.folder"), Some(&tr("record.folder.sub")), &folder)],
+        &[
+            row(&tr("record.folder"), Some(&tr("record.folder.sub")), &folder),
+            row(&tr("record.copy"), Some(&tr("record.copy.sub")), &copy),
+        ],
     );
 
     controls_titled(
