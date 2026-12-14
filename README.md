@@ -1,4 +1,10 @@
-[![Watch Demo](https://img.youtube.com/vi/VBC0UVMmgaU/0.jpg)](https://www.youtube.com/watch?v=VBC0UVMmgaU)
+<div align="center">
+  <a href="https://www.youtube.com/watch?v=VBC0UVMmgaU">
+    <img src="https://img.youtube.com/vi/VBC0UVMmgaU/maxresdefault.jpg" width="640">
+  </a>
+  <br>
+  ▶️ Click the image to watch a demo
+</div>
 
 On-screen zoom and annotation tool for X11 (and XWayland), in Rust with GTK 3.
 Based on [ZoomIt](https://learn.microsoft.com/en-us/sysinternals/downloads/zoomit)
