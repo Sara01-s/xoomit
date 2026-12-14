@@ -16,7 +16,7 @@ pub enum Tool {
     Line,
     /// A line with the arrow head at the start point (`points[0]`).
     Arrow,
-    /// Like `Arrow`, but the head is at the end, following the pointer.
+    /// Freehand line (follows the pointer) with the arrow head at its end.
     ArrowHead,
     Rect,
     Ellipse,
@@ -142,9 +142,23 @@ impl Stroke {
             }
             Tool::Arrow | Tool::ArrowHead => {
                 // The tip is where the head goes, the tail the other end.
-                let (tip, tail) = if self.tool == Tool::Arrow { (first, last) } else { (last, first) };
+                let (tip, mut tail) = if self.tool == Tool::Arrow { (first, last) } else { (last, first) };
                 cr.move_to(first.0, first.1);
-                cr.line_to(last.0, last.1);
+                for p in &self.points[1..] {
+                    cr.line_to(p.0, p.1);
+                }
+                if self.tool == Tool::ArrowHead {
+                    // Aim the head along the last stretch of the path, not at
+                    // the start, so it follows the curve.
+                    let reach = arrow_head_len(self.width);
+                    tail = self.points[0];
+                    for &p in self.points.iter().rev() {
+                        tail = p;
+                        if (p.0 - tip.0).hypot(p.1 - tip.1) >= reach {
+                            break;
+                        }
+                    }
+                }
                 let (dx, dy) = (tail.0 - tip.0, tail.1 - tip.1);
                 let len = dx.hypot(dy);
                 if len > 1.0 {
@@ -260,7 +274,7 @@ impl Canvas {
             return None;
         }
         let pts = &cur.points;
-        let pts = if cur.is_freehand() { &pts[pts.len().saturating_sub(2)..] } else { &pts[..] };
+        let pts = if cur.is_freehand() || cur.tool == Tool::ArrowHead { &pts[pts.len().saturating_sub(2)..] } else { &pts[..] };
         let mut pad = cur.width / 2.0 + 3.0;
         if matches!(cur.tool, Tool::Arrow | Tool::ArrowHead) {
             pad += arrow_head_len(cur.width);
@@ -314,7 +328,7 @@ impl Canvas {
         let was_drawn = s.is_freehand() && self.live_drawn > 0;
         let changed = s.tool != tool;
         s.tool = tool;
-        if s.is_freehand() {
+        if s.is_freehand() || s.tool == Tool::ArrowHead {
             s.points.push(p);
         } else {
             s.points.truncate(1);

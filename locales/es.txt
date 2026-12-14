@@ -14,6 +14,7 @@ tab.about = Acerca de
 
 common.shortcut = Atajo
 common.controls = Controles
+common.shortcuts = Atajos
 common.works_everywhere = Funciona en cualquier aplicación
 word.or = o
 
@@ -38,6 +39,14 @@ shortcut.reset = Restablecer a {shortcut}
 
 zoom.description = Amplía la pantalla donde está el ratón. La vista sigue al ratón y, al hacer clic, se queda quieta para dibujar encima.
 zoom.toggle = Activar o salir del zoom
+zoom.live = Zoom en vivo
+zoom.live.sub = La pantalla sigue en movimiento y puedes seguir usándola: los clics y lo que escribas van a las ventanas bajo la vista ampliada
+zoom.live.controls = Controles del zoom en vivo
+zoom.live.ctl.zoom = Acercar o alejar
+zoom.live.ctl.use = Mover la vista, hacer clic y escribir como siempre
+zoom.live.ctl.still = Congelarlo como zoom fijo, al mismo nivel
+zoom.live.ctl.draw = Congelarlo y dibujar encima
+zoom.live.ctl.exit = Salir del zoom en vivo
 zoom.behavior = Comportamiento
 zoom.start = Aumento inicial
 zoom.start.sub = Nivel de zoom al pulsar el atajo
@@ -69,7 +78,7 @@ draw.color.tooltip = {color}  (tecla {key})
 draw.ctl.pen = Lápiz
 draw.ctl.line = Línea recta
 draw.ctl.arrow = Flecha (la cabeza queda donde empiezas)
-draw.ctl.arrow_head = Flecha cuya cabeza sigue al puntero
+draw.ctl.arrow_head = Línea a mano alzada con punta de flecha
 draw.ctl.rect = Rectángulo
 draw.ctl.ellipse = Elipse
 draw.ctl.eraser = Goma (actívala y desactívala)
@@ -113,6 +122,10 @@ record.scale = Escala de resolución
 record.scale.sub = {size} en tu pantalla principal. Los valores bajos dan archivos más pequeños; las proporciones se mantienen.
 record.fps = Fotogramas por segundo
 record.fps.sub = Menos fotogramas dan archivos más pequeños
+record.encoder = Codificar con
+record.encoder.sub = La tarjeta gráfica deja libre el procesador; el procesador hace archivos un tercio más pequeños. Sin una tarjeta gráfica compatible se usa el procesador.
+record.encoder.gpu = Tarjeta gráfica
+record.encoder.cpu = Procesador
 record.fps.value = {fps} fps
 record.saving_group = Guardado
 record.folder = Carpeta
@@ -165,11 +178,12 @@ general.language.sub = ¿Falta tu idioma? Las traducciones son archivos de texto
 general.quit = Salir de xoomit
 
 about.version = Versión {version}
-about.description = Zoom, dibujo y texto sobre la pantalla para presentaciones, clases y demos. Inspirado en ZoomIt de Sysinternals.
+about.description = Zoom, dibujo y texto sobre la pantalla para presentaciones, clases y demos.
 about.license = Licencia GPL 2.0 o posterior
 
 tray.tooltip = xoomit: zoom y dibujo en pantalla
 tray.zoom = Zoom
+tray.live_zoom = Zoom en vivo
 tray.draw = Dibujar
 tray.record = Grabar pantalla
 tray.record_region = Grabar zona

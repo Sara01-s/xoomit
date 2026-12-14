@@ -4,6 +4,7 @@ mod config;
 mod hotkeys;
 mod i18n;
 mod icon;
+mod livezoom;
 mod overlay;
 mod recorder;
 mod region;
@@ -34,10 +35,13 @@ pub enum Action {
     Record,
     /// Pick an area and record it, or stop (Ctrl+Shift+5).
     RecordRegion,
+    /// Magnify the screen while it keeps working (Ctrl+4).
+    LiveZoom,
 }
 
 impl Action {
-    pub const ALL: [Action; 4] = [Action::ToggleZoom, Action::ToggleDraw, Action::Record, Action::RecordRegion];
+    pub const ALL: [Action; 5] =
+        [Action::ToggleZoom, Action::ToggleDraw, Action::Record, Action::RecordRegion, Action::LiveZoom];
 }
 
 /// Messages from the hotkey thread to the GTK main loop.
@@ -53,11 +57,12 @@ pub struct App {
     pub config: overlay::SharedConfig,
     pub overlay: Overlay,
     pub recorder: Rc<recorder::Recorder>,
+    livezoom: livezoom::LiveZoom,
     hotkeys: mpsc::Sender<hotkeys::Command>,
     tray: RefCell<Option<tray::Tray>>,
     settings: RefCell<Option<settings::Settings>>,
     /// Grab result per action, in `Action::ALL` order.
-    grabbed: Cell<[bool; 4]>,
+    grabbed: Cell<[bool; 5]>,
     /// GTK theme the desktop uses, to go back to it from Arc-Dark.
     system_theme: Option<String>,
 }
@@ -180,11 +185,30 @@ impl App {
     }
 
     pub fn run(&self, action: Action) {
+        // From the live zoom, Ctrl+1 / Ctrl+2 continue in the still zoom at the
+        // same level, like ZoomIt. Its window must be gone from the screen
+        // before the screenshot is taken.
+        if matches!(action, Action::ToggleZoom | Action::ToggleDraw) {
+            if let Some(level) = self.livezoom.stop() {
+                let overlay = self.overlay.clone();
+                let draw = action == Action::ToggleDraw;
+                glib::timeout_add_local_once(Duration::from_millis(100), move || overlay.zoom_at(level, draw));
+                return;
+            }
+        }
         match action {
             Action::ToggleZoom => self.overlay.toggle_zoom(),
             Action::ToggleDraw => self.overlay.toggle_draw(),
+            Action::LiveZoom => {
+                if self.livezoom.stop().is_none() {
+                    self.start_live_zoom();
+                }
+            }
             Action::Record | Action::RecordRegion => {
                 let area = action == Action::RecordRegion;
+                if area {
+                    self.livezoom.stop();
+                }
                 // Stopping, or picking an area, closes the zoom first. Recording the
                 // whole screen keeps it, so a zoom can be recorded from its start.
                 if self.recorder.is_recording() || area {
@@ -198,7 +222,23 @@ impl App {
         }
     }
 
+    /// Live zoom on the monitor under the pointer. From the still zoom it
+    /// keeps its level; otherwise it starts like the still zoom does.
+    fn start_live_zoom(&self) {
+        let from_still = self.overlay.zoom_level();
+        self.overlay.close();
+        let Some(display) = gtk::gdk::Display::default() else { return };
+        let (px, py) = overlay::pointer_position().unwrap_or((0.0, 0.0));
+        let Some(monitor) = display.monitor_at_point(px as i32, py as i32).map(|m| m.geometry()) else { return };
+        let c = self.config.borrow();
+        let level = from_still.unwrap_or(c.zoom_start).max(livezoom::LEVEL_MIN);
+        let animate = from_still.is_none() && c.zoom_animate;
+        let rect = [monitor.x(), monitor.y(), monitor.width(), monitor.height()];
+        self.livezoom.start(rect, level, animate, c.flashlight_toggle);
+    }
+
     pub fn quit(&self) {
+        self.livezoom.stop();
         self.recorder.shutdown();
         if let Some(t) = self.tray.borrow().as_ref() {
             t.set_visible(false);
@@ -238,7 +278,11 @@ fn tray_menu(app: &Rc<App>) -> gtk::Menu {
         menu.append(&item);
     };
     let recording = app.recorder.is_recording();
-    let mut items = vec![(Action::ToggleZoom, tr("tray.zoom")), (Action::ToggleDraw, tr("tray.draw"))];
+    let mut items = vec![
+        (Action::ToggleZoom, tr("tray.zoom")),
+        (Action::LiveZoom, tr("tray.live_zoom")),
+        (Action::ToggleDraw, tr("tray.draw")),
+    ];
     if recording {
         items.push((Action::Record, tr("tray.stop")));
     } else {
@@ -291,11 +335,12 @@ fn startup(gapp: &gtk::Application) -> Rc<App> {
         gtk_app: gapp.clone(),
         overlay: Overlay::new(config.clone()),
         recorder: recorder::Recorder::new(config.clone(), gapp),
+        livezoom: livezoom::LiveZoom::new(),
         config,
         hotkeys,
         tray: RefCell::new(None),
         settings: RefCell::new(None),
-        grabbed: Cell::new([true; 4]),
+        grabbed: Cell::new([true; 5]),
         system_theme: gtk::Settings::default()
             .and_then(|s| s.gtk_theme_name())
             .map(|s| s.to_string()),

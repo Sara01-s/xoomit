@@ -29,34 +29,55 @@ const ZOOM_STEP: f64 = 1.25;
 // Flashlight (hold F while zoomed), after tsoding's boomer: everything but a
 // circle around the pointer goes dark.
 /// Darkness outside the circle (boomer uses 0.8).
-const FL_SHADOW: f64 = 0.8;
+pub(crate) const FL_SHADOW: f64 = 0.8;
 /// Fade speed of the darkness, per second (0 to 0.8 in about 0.13 s).
-const FL_FADE: f64 = 6.0;
+pub(crate) const FL_FADE: f64 = 6.0;
 /// Radius in screenshot pixels: on screen it grows with the zoom.
-const FL_RADIUS: f64 = 200.0;
-const FL_RADIUS_MIN: f64 = 20.0;
-const FL_RADIUS_MAX: f64 = 2000.0;
+pub(crate) const FL_RADIUS: f64 = 200.0;
+pub(crate) const FL_RADIUS_MIN: f64 = 20.0;
+pub(crate) const FL_RADIUS_MAX: f64 = 2000.0;
 /// One wheel notch pushes the radius with this speed (px/s), which then
 /// slows down by `FL_FRICTION` per second: about 25 px per notch, smoothly.
-const FL_PUSH: f64 = 250.0;
-const FL_FRICTION: f64 = 10.0;
+pub(crate) const FL_PUSH: f64 = 250.0;
+pub(crate) const FL_FRICTION: f64 = 10.0;
 
-struct Flashlight {
+/// Shared by the still zoom and the live zoom.
+pub(crate) struct Flashlight {
     /// The light is on (F held, or switched on with F in toggle mode).
-    on: bool,
+    pub on: bool,
     /// F is physically down (key repeat sends more presses; only the first counts).
-    f_down: bool,
+    pub f_down: bool,
     /// Current darkness, fades towards FL_SHADOW or 0.
-    shadow: f64,
-    radius: f64,
+    pub shadow: f64,
+    pub radius: f64,
     /// Radius speed from the wheel, in px/s.
-    speed: f64,
+    pub speed: f64,
 }
 
 impl Flashlight {
-    fn settled(&self) -> bool {
+    pub fn new() -> Self {
+        Flashlight { on: false, f_down: false, shadow: 0.0, radius: FL_RADIUS, speed: 0.0 }
+    }
+
+    pub fn settled(&self) -> bool {
         let target = if self.on { FL_SHADOW } else { 0.0 };
         self.shadow == target && self.speed.abs() < 1.0
+    }
+
+    /// One animation step of `dt` seconds: darkness fades, the radius glides.
+    pub fn animate(&mut self, dt: f64) {
+        let target = if self.on { FL_SHADOW } else { 0.0 };
+        self.shadow = if self.shadow < target {
+            (self.shadow + FL_FADE * dt).min(target)
+        } else {
+            (self.shadow - FL_FADE * dt).max(target)
+        };
+        if self.speed.abs() >= 1.0 {
+            self.radius = (self.radius + self.speed * dt).clamp(FL_RADIUS_MIN, FL_RADIUS_MAX);
+            self.speed -= self.speed * (FL_FRICTION * dt).min(1.0);
+        } else {
+            self.speed = 0.0;
+        }
     }
 }
 
@@ -74,7 +95,7 @@ enum Mode {
     Draw { from_zoom: bool },
 }
 
-/// Live zoom state.
+/// Zoom mode state.
 struct Zoom {
     /// The untouched screenshot that is being magnified.
     source: Option<cairo::ImageSurface>,
@@ -135,6 +156,8 @@ struct State {
     eraser: bool,
     /// Typing text (T); keys go to the text until Esc or a click.
     typing: bool,
+    /// T pressed: the pointer picks where the text goes; a click puts it there.
+    placing: Option<bool>,
     /// Pointer position in draw mode, for the size indicator.
     cursor: Option<(f64, f64)>,
     /// Background for draw mode (the raw screenshot, or the frozen zoomed view).
@@ -158,6 +181,7 @@ pub type HotkeyHandler = Rc<RefCell<Option<Box<dyn Fn(crate::Action)>>>>;
 
 type Shared = Rc<RefCell<State>>;
 
+#[derive(Clone)]
 pub struct Overlay {
     window: gtk::Window,
     state: Shared,
@@ -173,6 +197,7 @@ impl Overlay {
             tab_down: false,
             eraser: false,
             typing: false,
+            placing: None,
             cursor: None,
             screenshot: None,
             screenshot_fast: None,
@@ -190,7 +215,7 @@ impl Overlay {
             },
             animating: false,
             last_tick: None,
-            flashlight: Flashlight { on: false, f_down: false, shadow: 0.0, radius: FL_RADIUS, speed: 0.0 },
+            flashlight: Flashlight::new(),
             config,
             recording_frame: None,
         }));
@@ -263,7 +288,11 @@ impl Overlay {
                     cr.set_operator(cairo::Operator::Over);
                 }
                 if let Some(pos) = s.cursor.filter(|_| !s.typing) {
-                    paint_indicator(cr, &s, pos);
+                    if s.placing.is_some() {
+                        paint_text_marker(cr, &s, pos);
+                    } else {
+                        paint_indicator(cr, &s, pos);
+                    }
                 }
                 Propagation::Proceed
             });
@@ -288,8 +317,14 @@ impl Overlay {
                             return Propagation::Stop;
                         }
                         finish_text(&mut s);
-                        let tool = tool_for(ev.state(), s.tab_down, s.eraser);
                         let p = s.rot.to_canvas(ev.position());
+                        if let Some(right) = s.placing.take() {
+                            s.typing = true;
+                            s.canvas.begin_text(p, right);
+                            w.queue_draw();
+                            return Propagation::Stop;
+                        }
+                        let tool = tool_for(ev.state(), s.tab_down, s.eraser);
                         s.canvas.begin(tool, p);
                         w.queue_draw();
                     }
@@ -335,9 +370,12 @@ impl Overlay {
                             let turn = s.rot.mouse_angle(ev.position()) - s.rot.mouse_start;
                             s.rot.angle = s.rot.angle_start + turn;
                             w.queue_draw();
-                        } else if ev.state().contains(gdk::ModifierType::BUTTON1_MASK)
+                        } else if s.placing.is_some() {
+                            w.queue_draw();
+                        } else if !s.typing
+                            && (ev.state().contains(gdk::ModifierType::BUTTON1_MASK)
                             || (ev.state().contains(gdk::ModifierType::BUTTON3_MASK)
-                                && s.canvas.current_tool() == Some(Tool::ArrowHead))
+                                && s.canvas.current_tool() == Some(Tool::ArrowHead)))
                         {
                             let tool = tool_for(ev.state(), s.tab_down, s.eraser);
                             let before = (s.canvas.current_tool(), s.canvas.current_bounds());
@@ -371,7 +409,7 @@ impl Overlay {
             win.connect_button_release_event(move |w, ev| {
                 let mut s = st.borrow_mut();
                 let arrow = ev.button() == 3 && s.canvas.current_tool() == Some(Tool::ArrowHead);
-                if (ev.button() == 1 || arrow) && matches!(s.mode, Mode::Draw { .. }) {
+                if (ev.button() == 1 || arrow) && !s.typing && matches!(s.mode, Mode::Draw { .. }) {
                     s.canvas.end();
                     w.queue_draw();
                 }
@@ -460,7 +498,7 @@ impl Overlay {
                 let other = {
                     let s = st.borrow();
                     let c = s.config.borrow();
-                    [crate::Action::Record, crate::Action::RecordRegion]
+                    [crate::Action::Record, crate::Action::RecordRegion, crate::Action::LiveZoom]
                         .into_iter()
                         .find(|a| config::matches(&c.hotkey(*a), ev))
                 };
@@ -544,6 +582,11 @@ impl Overlay {
                 // Ctrl+something while typing: keep the text, then handle the shortcut.
                 finish_text(&mut s);
 
+                // Esc while choosing where the text goes only cancels that.
+                if key == k::Escape && s.placing.take().is_some() {
+                    w.queue_draw();
+                    return Propagation::Stop;
+                }
                 // Esc always closes everything, even when drawing on a zoom.
                 if key == k::Escape {
                     exit(w, &mut s);
@@ -672,6 +715,28 @@ impl Overlay {
             exit(&self.window, &mut self.state.borrow_mut());
             return;
         }
+        self.open_zoom(None);
+    }
+
+    /// Still zoom straight at `level`, without animation (coming from the
+    /// live zoom, so the view does not jump); `draw`: frozen, ready to draw.
+    pub fn zoom_at(&self, level: f64, draw: bool) {
+        if self.window.is_visible() {
+            return;
+        }
+        self.open_zoom(Some(level.clamp(ZOOM_MIN, ZOOM_MAX)));
+        if draw && self.window.is_visible() {
+            freeze_zoom(&self.window, &self.state);
+        }
+    }
+
+    /// Level of the still zoom, if it is on screen.
+    pub fn zoom_level(&self) -> Option<f64> {
+        let s = self.state.borrow();
+        (self.window.is_visible() && s.mode == Mode::Zoom).then_some(s.zoom.level)
+    }
+
+    fn open_zoom(&self, level: Option<f64>) {
         let Some((shot, w, h)) = capture_screen() else {
             eprintln!("xoomit: could not capture the screen");
             return;
@@ -687,13 +752,13 @@ impl Overlay {
         {
             let mut s = self.state.borrow_mut();
             apply_config(&mut s);
-            let start = s.config.borrow().zoom_start;
+            let start = level.unwrap_or(s.config.borrow().zoom_start);
             s.mode = Mode::Zoom;
             s.zoom = Zoom {
                 source: Some(shot),
                 monitor,
                 pointer: (px, py),
-                level: 1.0,
+                level: if level.is_some() { start } else { 1.0 },
                 target: start,
                 background: theme_background(&self.window),
                 fast: None,
@@ -833,19 +898,7 @@ fn start_animation(w: &gtk::Window, st: &Shared) {
             z.level = if (tgt - next).abs() < 0.002 { z.target } else { next.exp() };
         }
 
-        let fl = &mut s.flashlight;
-        let target = if fl.on { FL_SHADOW } else { 0.0 };
-        fl.shadow = if fl.shadow < target {
-            (fl.shadow + FL_FADE * dt).min(target)
-        } else {
-            (fl.shadow - FL_FADE * dt).max(target)
-        };
-        if fl.speed.abs() >= 1.0 {
-            fl.radius = (fl.radius + fl.speed * dt).clamp(FL_RADIUS_MIN, FL_RADIUS_MAX);
-            fl.speed -= fl.speed * (FL_FRICTION * dt).min(1.0);
-        } else {
-            fl.speed = 0.0;
-        }
+        s.flashlight.animate(dt);
 
         queue_monitor(w, &s);
         if s.zoom.level == s.zoom.target && s.flashlight.settled() {
@@ -939,7 +992,7 @@ fn freeze_zoom(w: &gtk::Window, st: &Shared) {
     w.queue_draw();
 }
 
-/// Right click in draw mode: back to live zoom if we came from there,
+/// Right click in draw mode: back to the zoom if we came from there,
 /// otherwise close.
 fn leave_draw(w: &gtk::Window, st: &Shared, from_zoom: bool) {
     let mut s = st.borrow_mut();
@@ -951,6 +1004,7 @@ fn leave_draw(w: &gtk::Window, st: &Shared, from_zoom: bool) {
     s.rot = Rotation::default();
     s.tab_down = false;
     s.typing = false;
+    s.placing = None;
     s.screenshot = None;
     s.screenshot_fast = None;
     s.mode = Mode::Zoom;
@@ -1056,6 +1110,7 @@ fn exit(w: &gtk::Window, s: &mut State) {
     s.tab_down = false;
     s.eraser = false;
     s.typing = false;
+    s.placing = None;
     s.cursor = None;
     s.screenshot = None;
     s.screenshot_fast = None;
@@ -1095,13 +1150,26 @@ fn toggle_bg(current: Background, wanted: Background) -> Background {
     }
 }
 
-/// T: start typing at the pointer, in the current color.
+/// T: the pointer chooses where the text goes; the click starts it.
 fn start_text(s: &mut State, right: bool) {
-    let Some(pos) = s.cursor.or_else(pointer_position) else { return };
-    let pos = s.rot.to_canvas(pos);
     s.eraser = false;
-    s.typing = true;
-    s.canvas.begin_text(pos, right);
+    s.placing = Some(right);
+    if s.cursor.is_none() {
+        s.cursor = pointer_position();
+    }
+}
+
+/// While choosing where the text goes: a caret at the pointer, as tall as the text.
+fn paint_text_marker(cr: &cairo::Context, s: &State, (x, y): (f64, f64)) {
+    let size = s.canvas.size_for(Tool::Text);
+    let (r, g, b, a) = s.canvas.color;
+    cr.save().ok();
+    cr.set_source_rgba(r, g, b, a);
+    cr.set_line_width((size / 14.0).max(2.0));
+    cr.move_to(x, y);
+    cr.line_to(x, y + size * 1.15);
+    cr.stroke().ok();
+    cr.restore().ok();
 }
 
 /// Commits the text being typed (empty text is dropped).
@@ -1113,7 +1181,7 @@ fn finish_text(s: &mut State) {
 
 /// Tool whose size the mouse wheel changes.
 fn current_tool(s: &State) -> Tool {
-    if s.typing {
+    if s.typing || s.placing.is_some() {
         Tool::Text
     } else if s.eraser {
         Tool::Eraser

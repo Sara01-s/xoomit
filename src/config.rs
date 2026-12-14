@@ -10,6 +10,7 @@ pub const DEFAULT_ZOOM_HOTKEY: &str = "<Primary>1";
 pub const DEFAULT_DRAW_HOTKEY: &str = "<Primary>2";
 pub const DEFAULT_RECORD_HOTKEY: &str = "<Primary>5";
 pub const DEFAULT_RECORD_REGION_HOTKEY: &str = "<Primary><Shift>5";
+pub const DEFAULT_LIVE_ZOOM_HOTKEY: &str = "<Primary>4";
 
 /// Resolution scales offered for recordings (1.0 = the screen's own resolution).
 pub const RECORD_SCALES: &[f64] = &[1.0, 0.75, 0.66, 0.5, 0.33, 0.25];
@@ -23,6 +24,7 @@ pub fn default_hotkey(action: crate::Action) -> &'static str {
         crate::Action::ToggleDraw => DEFAULT_DRAW_HOTKEY,
         crate::Action::Record => DEFAULT_RECORD_HOTKEY,
         crate::Action::RecordRegion => DEFAULT_RECORD_REGION_HOTKEY,
+        crate::Action::LiveZoom => DEFAULT_LIVE_ZOOM_HOTKEY,
     }
 }
 
@@ -53,6 +55,7 @@ pub struct Config {
     pub draw_hotkey: String,
     pub record_hotkey: String,
     pub record_region_hotkey: String,
+    pub live_zoom_hotkey: String,
     pub zoom_start: f64,
     pub zoom_animate: bool,
     /// Flashlight (F in zoom mode): false = on while F is held, true = F switches it on and off.
@@ -78,6 +81,9 @@ pub struct Config {
     pub record_format: String,
     /// Also put the saved file on the clipboard, to paste it into a chat or a file manager.
     pub record_copy: bool,
+    /// Encode recordings on the graphics card (VAAPI) when it can: barely
+    /// uses the processor. False: x264 on the processor, smaller files.
+    pub record_gpu: bool,
 }
 
 impl Default for Config {
@@ -87,6 +93,7 @@ impl Default for Config {
             draw_hotkey: DEFAULT_DRAW_HOTKEY.into(),
             record_hotkey: DEFAULT_RECORD_HOTKEY.into(),
             record_region_hotkey: DEFAULT_RECORD_REGION_HOTKEY.into(),
+            live_zoom_hotkey: DEFAULT_LIVE_ZOOM_HOTKEY.into(),
             zoom_start: 2.0,
             zoom_animate: true,
             flashlight_toggle: false,
@@ -103,6 +110,7 @@ impl Default for Config {
             record_folder: String::new(),
             record_format: "mp4".into(),
             record_copy: false,
+            record_gpu: true,
         }
     }
 }
@@ -157,6 +165,9 @@ impl Config {
         if let Some(v) = s("record", "region_hotkey").filter(|v| valid_hotkey(v)) {
             c.record_region_hotkey = v;
         }
+        if let Some(v) = s("zoom", "live_hotkey").filter(|v| valid_hotkey(v)) {
+            c.live_zoom_hotkey = v;
+        }
         if let Ok(v) = kf.boolean("record", "microphone") {
             c.record_mic = v;
         }
@@ -174,6 +185,9 @@ impl Config {
         }
         if let Ok(v) = kf.boolean("record", "copy_to_clipboard") {
             c.record_copy = v;
+        }
+        if let Some(v) = s("record", "encoder") {
+            c.record_gpu = v != "cpu";
         }
         if let Some(v) = kf.double("zoom", "start").ok().filter(|v| !v.is_nan()) {
             c.zoom_start = v.clamp(1.25, 8.0);
@@ -212,6 +226,7 @@ impl Config {
         // Only a file that sets hotkeys can contain duplicates (defaults are unique).
         if ["zoom", "draw", "record"].iter().any(|g| kf.has_key(g, "hotkey").unwrap_or(false))
             || kf.has_key("record", "region_hotkey").unwrap_or(false)
+            || kf.has_key("zoom", "live_hotkey").unwrap_or(false)
         {
             c.dedupe_hotkeys();
         }
@@ -224,6 +239,7 @@ impl Config {
             crate::Action::ToggleDraw => self.draw_hotkey.clone(),
             crate::Action::Record => self.record_hotkey.clone(),
             crate::Action::RecordRegion => self.record_region_hotkey.clone(),
+            crate::Action::LiveZoom => self.live_zoom_hotkey.clone(),
         }
     }
 
@@ -253,12 +269,14 @@ impl Config {
             crate::Action::ToggleDraw => self.draw_hotkey = accel,
             crate::Action::Record => self.record_hotkey = accel,
             crate::Action::RecordRegion => self.record_region_hotkey = accel,
+            crate::Action::LiveZoom => self.live_zoom_hotkey = accel,
         }
     }
 
     pub fn save(&self) {
         let kf = glib::KeyFile::new();
         kf.set_string("zoom", "hotkey", &self.zoom_hotkey);
+        kf.set_string("zoom", "live_hotkey", &self.live_zoom_hotkey);
         kf.set_double("zoom", "start", self.zoom_start);
         kf.set_boolean("zoom", "animate", self.zoom_animate);
         kf.set_string("zoom", "flashlight", if self.flashlight_toggle { "toggle" } else { "hold" });
@@ -275,6 +293,7 @@ impl Config {
         kf.set_string("record", "folder", &self.record_folder);
         kf.set_string("record", "format", &self.record_format);
         kf.set_boolean("record", "copy_to_clipboard", self.record_copy);
+        kf.set_string("record", "encoder", if self.record_gpu { "gpu" } else { "cpu" });
         let theme = match self.theme {
             Theme::ArcDark => "arc-dark",
             Theme::ArcLight => "arc-light",
@@ -330,13 +349,13 @@ pub fn parse(accel: &str) -> Option<(u32, gdk::ModifierType)> {
 
 /// Walks the hotkeys in order; one that repeats an earlier key goes back to
 /// its default, or to "" (unassigned) if the default is taken as well.
-fn resolve_duplicates<K: PartialEq>(
-    mut keys: [String; 4],
-    defaults: [&str; 4],
+fn resolve_duplicates<K: PartialEq, const N: usize>(
+    mut keys: [String; N],
+    defaults: [&str; N],
     parse: impl Fn(&str) -> Option<K>,
-) -> [String; 4] {
+) -> [String; N] {
     for i in 0..keys.len() {
-        let taken = |keys: &[String; 4], accel: &str| {
+        let taken = |keys: &[String; N], accel: &str| {
             let k = parse(accel);
             k.is_some() && keys[..i].iter().any(|o| parse(o) == k)
         };

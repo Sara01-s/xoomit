@@ -15,6 +15,7 @@ tab.about = About
 
 common.shortcut = Shortcut
 common.controls = Controls
+common.shortcuts = Shortcuts
 common.works_everywhere = Works in any application
 word.or = or
 
@@ -39,6 +40,14 @@ shortcut.reset = Reset to {shortcut}
 
 zoom.description = Magnifies the screen where the mouse is. The view follows the mouse and a click freezes it so you can draw on top.
 zoom.toggle = Start or leave zoom
+zoom.live = Live zoom
+zoom.live.sub = The screen keeps moving and you can keep using it: clicks and typing go to the windows under the magnified view
+zoom.live.controls = Live zoom controls
+zoom.live.ctl.zoom = Zoom in or out
+zoom.live.ctl.use = Move the view, click and type as usual
+zoom.live.ctl.still = Freeze it as a still zoom, same level
+zoom.live.ctl.draw = Freeze it and draw on it
+zoom.live.ctl.exit = Leave live zoom
 zoom.behavior = Behavior
 zoom.start = Initial magnification
 zoom.start.sub = Zoom level when you press the shortcut
@@ -70,7 +79,7 @@ draw.color.tooltip = {color}  (key {key})
 draw.ctl.pen = Pen
 draw.ctl.line = Straight line
 draw.ctl.arrow = Arrow (the head is where you start)
-draw.ctl.arrow_head = Arrow whose head follows the pointer
+draw.ctl.arrow_head = Freehand line ending in an arrow head
 draw.ctl.rect = Rectangle
 draw.ctl.ellipse = Ellipse
 draw.ctl.eraser = Eraser (on and off)
@@ -114,6 +123,10 @@ record.scale = Resolution scale
 record.scale.sub = {size} on your main screen. Lower values make smaller files; the proportions stay the same.
 record.fps = Frame rate
 record.fps.sub = Fewer frames make smaller files
+record.encoder = Encode with
+record.encoder.sub = The graphics card leaves the processor free; the processor makes files about a third smaller. Without a compatible graphics card the processor is used.
+record.encoder.gpu = Graphics card
+record.encoder.cpu = Processor
 record.fps.value = {fps} fps
 record.saving_group = Saving
 record.folder = Folder
@@ -166,11 +179,12 @@ general.language.sub = Missing your language? Translations are plain text files,
 general.quit = Quit xoomit
 
 about.version = Version {version}
-about.description = Zoom, drawing and text on the screen for presentations, classes and demos. Inspired by Sysinternals ZoomIt.
+about.description = Zoom, drawing and text on the screen for presentations, classes and demos.
 about.license = License GPL 2.0 or later
 
 tray.tooltip = xoomit: on-screen zoom and drawing
 tray.zoom = Zoom
+tray.live_zoom = Live zoom
 tray.draw = Draw
 tray.record = Record screen
 tray.record_region = Record area

@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use gtk::gdk;
@@ -84,7 +84,8 @@ impl Format {
             Format::Mp4 => &["-c", "copy", "-movflags", "+faststart"],
             Format::Mkv => &["-c", "copy"],
             Format::WebM => &[
-                "-c:v", "libvpx-vp9", "-crf", "38", "-b:v", "0", "-row-mt", "1", "-deadline", "good",
+                // "realtime": 7 to 8 times faster than "good", same size and quality here.
+                "-c:v", "libvpx-vp9", "-crf", "38", "-b:v", "0", "-row-mt", "1", "-deadline", "realtime",
                 "-cpu-used", "5", "-tune-content", "screen", "-c:a", "libopus", "-b:a", "48k",
             ],
             // 12 fps and a palette per changed area: small GIFs that stay sharp.
@@ -109,6 +110,40 @@ struct Session {
     borders: Vec<gtk::Window>,
     log: Arc<Mutex<String>>,
     mic: bool,
+    /// Encoding on the graphics card (if it fails at once, retry on the processor).
+    gpu: bool,
+    /// What was asked for, to start again.
+    area: gdk::Rectangle,
+}
+
+/// Render node of a graphics card that can encode H.264 (VAAPI); probed once
+/// in the background at startup.
+static VAAPI_DEVICE: OnceLock<Option<String>> = OnceLock::new();
+/// The graphics card failed to record: use the processor from now on.
+static GPU_FAILED: AtomicBool = AtomicBool::new(false);
+
+/// Finds a /dev/dri/renderD* that encodes H.264 with VAAPI (on laptops with
+/// two cards usually only one of them can).
+fn probe_vaapi() -> Option<String> {
+    let mut nodes: Vec<_> = std::fs::read_dir("/dev/dri")
+        .ok()?
+        .filter_map(|e| e.ok())
+        .map(|e| e.path())
+        .filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("renderD")))
+        .collect();
+    nodes.sort();
+    nodes.into_iter().map(|p| p.display().to_string()).find(|dev| {
+        Command::new("ffmpeg")
+            .args(["-hide_banner", "-loglevel", "quiet", "-init_hw_device"])
+            .arg(format!("vaapi=va:{dev}"))
+            .args(["-f", "lavfi", "-i", "color=black:s=256x256", "-frames:v", "1"])
+            .args(["-vf", "format=nv12,hwupload", "-c:v", "h264_vaapi", "-f", "null", "-"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success())
+    })
 }
 
 enum State {
@@ -138,6 +173,9 @@ fn temp_file() -> PathBuf {
 
 impl Recorder {
     pub fn new(config: SharedConfig, gtk_app: &gtk::Application) -> Rc<Self> {
+        std::thread::spawn(|| {
+            VAAPI_DEVICE.get_or_init(probe_vaapi);
+        });
         // Target of the "Open folder" button in the notification.
         let open = gio::SimpleAction::new("open-folder", Some(glib::VariantTy::STRING));
         open.connect_activate(|_, uri| {
@@ -249,23 +287,44 @@ impl Recorder {
         if let Some(dir) = temp.parent() {
             std::fs::create_dir_all(dir).ok();
         }
-        let (mic, scale, fps) = {
+        let (mic, scale, fps, want_gpu) = {
             let c = self.config.borrow();
-            (c.record_mic, c.record_scale, c.record_fps)
+            (c.record_mic, c.record_scale, c.record_fps, c.record_gpu)
         };
+        // Still probing (first seconds after startup) counts as "no".
+        let device = VAAPI_DEVICE.get().cloned().flatten();
+        let device = device.filter(|_| want_gpu && !GPU_FAILED.load(Ordering::Relaxed));
+        let gpu = device.is_some();
+        // Even sizes: H.264 with 4:2:0 colour needs them.
+        let even = |v: i32| ((v as f64 * scale / 2.0).floor() as i32 * 2).max(2);
+        let (out_w, out_h) = (even(capture.width()), even(capture.height()));
         let display = gdk::Display::default().map(|d| d.name().to_string()).unwrap_or_else(|| ":0".into());
 
         let mut cmd = Command::new("ffmpeg");
         cmd.args(["-hide_banner", "-loglevel", "error", "-nostats"]);
+        if let Some(dev) = &device {
+            cmd.args(["-init_hw_device", &format!("vaapi=va:{dev}"), "-filter_hw_device", "va"]);
+        }
         cmd.args(["-f", "x11grab", "-framerate", &fps.to_string()]);
         cmd.args(["-video_size", &format!("{}x{}", capture.width(), capture.height())]);
         cmd.args(["-i", &format!("{display}+{},{}", capture.x(), capture.y())]);
         if mic {
             cmd.args(["-f", "pulse", "-i", "default"]);
         }
-        // Even sizes: H.264 with 4:2:0 colour needs them.
-        cmd.args(["-vf", &format!("scale=trunc(iw*{scale}/2)*2:trunc(ih*{scale}/2)*2,format=yuv420p")]);
-        cmd.args(["-c:v", "libx264", "-preset", "veryfast", "-crf", "28"]);
+        if gpu {
+            // Colour conversion, scaling and encoding on the graphics card: the
+            // processor only copies the screen. QP 30 gives the same quality as
+            // x264 below (with the colour range and matrix set so colours stay
+            // right); files are about 1.5 times bigger.
+            cmd.args([
+                "-vf",
+                &format!("hwupload,scale_vaapi=w={out_w}:h={out_h}:format=nv12:out_range=tv:out_color_matrix=bt709"),
+            ]);
+            cmd.args(["-c:v", "h264_vaapi", "-qp", "30"]);
+        } else {
+            cmd.args(["-vf", &format!("scale={out_w}:{out_h},format=yuv420p")]);
+            cmd.args(["-c:v", "libx264", "-preset", "veryfast", "-crf", "28"]);
+        }
         cmd.args(["-g", &(fps * 10).to_string()]);
         if mic {
             cmd.args(["-c:a", "aac", "-b:a", "64k", "-ac", "1"]);
@@ -273,6 +332,7 @@ impl Recorder {
         cmd.arg("-y").arg(&temp);
         cmd.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::piped());
         die_with_parent(&mut cmd);
+        low_priority(&mut cmd);
 
         let mut child = match cmd.spawn() {
             Ok(c) => c,
@@ -302,6 +362,8 @@ impl Recorder {
             borders,
             log,
             mic,
+            gpu,
+            area,
         });
         self.changed();
 
@@ -314,11 +376,24 @@ impl Recorder {
             let failed = match &mut *me.state.borrow_mut() {
                 State::Recording(s) => match s.child.try_wait() {
                     Ok(None) => None,
-                    _ => Some((s.log.clone(), s.mic)),
+                    _ => Some((s.log.clone(), s.mic, s.gpu, s.area, s.started.elapsed())),
                 },
                 _ => return glib::ControlFlow::Break,
             };
-            if let Some((log, mic)) = failed {
+            // The graphics card refused right away: go on with the processor.
+            if let Some((log, _, true, area, age)) = &failed {
+                let text = log.lock().unwrap().to_lowercase();
+                let gpu_error = ["vaapi", "hwupload", "hw device", "hardware"].iter().any(|k| text.contains(k));
+                if *age < Duration::from_secs(3) && gpu_error {
+                    eprintln!("xoomit: the graphics card could not record, using the processor: {}", tail(&text));
+                    GPU_FAILED.store(true, Ordering::Relaxed);
+                    let area = *area;
+                    me.reset();
+                    me.start(area);
+                    return glib::ControlFlow::Break;
+                }
+            }
+            if let Some((log, mic, ..)) = failed {
                 // ffmpeg's stderr reader may still be finishing.
                 glib::timeout_add_local_once(Duration::from_millis(200), move || {
                     let log = tail(&log.lock().unwrap());
@@ -502,6 +577,7 @@ impl Recorder {
         cmd.args(["-hide_banner", "-loglevel", "error", "-nostats", "-progress", "pipe:1", "-y", "-i"]);
         cmd.arg(temp_file()).args(format.args()).arg(&path);
         cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        low_priority(&mut cmd);
         die_with_parent(&mut cmd);
         {
             let (progress, result, child) = (progress.clone(), result.clone(), child.clone());
@@ -594,6 +670,19 @@ fn copy_to_clipboard(path: &Path) {
             data.set_text(&uri);
         }
     });
+}
+
+/// Runs ffmpeg with low CPU priority (nice 10): the desktop, the zoom and the
+/// drawing always go first, ffmpeg gets what is left (plenty, on most machines).
+fn low_priority(cmd: &mut Command) {
+    use std::os::unix::process::CommandExt;
+    // SAFETY: setpriority is async-signal-safe.
+    unsafe {
+        cmd.pre_exec(|| {
+            libc::setpriority(libc::PRIO_PROCESS, 0, 10);
+            Ok(())
+        });
+    }
 }
 
 /// Runs the export ffmpeg, reporting its position (µs) in `progress`.

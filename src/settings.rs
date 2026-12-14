@@ -74,7 +74,7 @@ pub fn build(app: &Rc<App>) -> Settings {
     notebook.set_tab_pos(gtk::PositionType::Left);
     notebook.set_show_border(false);
 
-    let (zoom_page, zoom_warning) = zoom_page(app);
+    let (zoom_page, zoom_warning, live_warning) = zoom_page(app);
     let (draw_page, draw_warning) = draw_page(app);
     notebook.append_page(&zoom_page, Some(&tab("zoom-in-symbolic", &tr("tab.zoom"))));
     notebook.append_page(&draw_page, Some(&tab("document-edit-symbolic", &tr("tab.draw"))));
@@ -89,6 +89,7 @@ pub fn build(app: &Rc<App>) -> Settings {
 
     let mut warnings = vec![zoom_warning, draw_warning];
     warnings.extend(record_warnings);
+    warnings.push(live_warning); // Action::LiveZoom comes last
     let settings = Settings { window, notebook, warnings, record_mic };
     for action in Action::ALL {
         settings.set_grab_status(action, app.grab_ok(action));
@@ -113,14 +114,18 @@ fn install_css() {
 // ---------------------------------------------------------------------------
 // Pages
 
-fn zoom_page(app: &Rc<App>) -> (gtk::ScrolledWindow, gtk::Image) {
+fn zoom_page(app: &Rc<App>) -> (gtk::ScrolledWindow, gtk::Image, gtk::Image) {
     let (scroll, page) = page(&tr("tab.zoom"), &tr("zoom.description"));
 
     let (shortcut, warning) = shortcut_editor(app, Action::ToggleZoom);
+    let (live, live_warning) = shortcut_editor(app, Action::LiveZoom);
     group(
         &page,
-        &tr("common.shortcut"),
-        &[row(&tr("zoom.toggle"), Some(&tr("common.works_everywhere")), &shortcut)],
+        &tr("common.shortcuts"),
+        &[
+            row(&tr("zoom.toggle"), Some(&tr("common.works_everywhere")), &shortcut),
+            row(&tr("zoom.live"), Some(&tr("zoom.live.sub")), &live),
+        ],
     );
 
     let level = spin(1.25, 8.0, 0.25, 2, app.config.borrow().zoom_start, "x");
@@ -173,7 +178,24 @@ fn zoom_page(app: &Rc<App>) -> (gtk::ScrolledWindow, gtk::Image) {
             ("zoom.ctl.exit", &["Esc", "@key.right_click"], OR),
         ],
     );
-    (scroll, warning)
+    let (still, draw, live) = {
+        let c = app.config.borrow();
+        (config::label(&c.zoom_hotkey), config::label(&c.draw_hotkey), config::label(&c.live_zoom_hotkey))
+    };
+    controls_titled(
+        &page,
+        &tr("zoom.live.controls"),
+        &[
+            ("zoom.live.ctl.zoom", &["Ctrl+↑", "Ctrl+↓", "Ctrl+@key.wheel"], OR),
+            ("zoom.live.ctl.use", &["@key.move_mouse"], ""),
+            ("zoom.ctl.flashlight", &["F"], ""),
+            ("zoom.ctl.flashlight_size", &["F+@key.wheel"], ""),
+            ("zoom.live.ctl.still", &[&still], ""),
+            ("zoom.live.ctl.draw", &[&draw], ""),
+            ("zoom.live.ctl.exit", &["Esc", &live], OR),
+        ],
+    );
+    (scroll, warning, live_warning)
 }
 
 fn draw_page(app: &Rc<App>) -> (gtk::ScrolledWindow, gtk::Image) {
@@ -339,6 +361,17 @@ fn record_page(app: &Rc<App>) -> (gtk::ScrolledWindow, [gtk::Image; 2], gtk::Swi
             }
         });
     }
+    let encoder = gtk::ComboBoxText::new();
+    encoder.append(Some("gpu"), &tr("record.encoder.gpu"));
+    encoder.append(Some("cpu"), &tr("record.encoder.cpu"));
+    encoder.set_active_id(Some(if app.config.borrow().record_gpu { "gpu" } else { "cpu" }));
+    {
+        let app = app.clone();
+        encoder.connect_changed(move |c| {
+            app.config.borrow_mut().record_gpu = c.active_id().as_deref() != Some("cpu");
+            app.save();
+        });
+    }
     group(
         &page,
         &tr("record.video"),
@@ -346,6 +379,7 @@ fn record_page(app: &Rc<App>) -> (gtk::ScrolledWindow, [gtk::Image; 2], gtk::Swi
             row(&tr("record.mic"), Some(&tr("record.mic.sub")), &mic),
             scale_row,
             row(&tr("record.fps"), Some(&tr("record.fps.sub")), &fps),
+            row(&tr("record.encoder"), Some(&tr("record.encoder.sub")), &encoder),
         ],
     );
 
