@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.3
+
+- Package description and keywords on crates.io, README intro, changelog.
+- AUR packaging files in `packaging/aur`.
+
 ## 0.1.2
 
 - Higher quality demo GIF.

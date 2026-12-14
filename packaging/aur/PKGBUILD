@@ -1,6 +1,6 @@
 # Maintainer: Sara01 <saraosses01@gmail.com>
 pkgname=xoomit
-pkgver=0.1.2
+pkgver=0.1.3
 pkgrel=1
 pkgdesc='ZoomIt alternative for Linux: on-screen zoom, annotation and screen recorder for X11'
 arch=('x86_64' 'aarch64')
