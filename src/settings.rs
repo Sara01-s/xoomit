@@ -139,12 +139,24 @@ fn zoom_page(app: &Rc<App>) -> (gtk::ScrolledWindow, gtk::Image) {
             app.save();
         });
     }
+    let flashlight = gtk::ComboBoxText::new();
+    flashlight.append(Some("hold"), &tr("zoom.flashlight.hold"));
+    flashlight.append(Some("toggle"), &tr("zoom.flashlight.toggle"));
+    flashlight.set_active_id(Some(if app.config.borrow().flashlight_toggle { "toggle" } else { "hold" }));
+    {
+        let app = app.clone();
+        flashlight.connect_changed(move |c| {
+            app.config.borrow_mut().flashlight_toggle = c.active_id().as_deref() == Some("toggle");
+            app.save();
+        });
+    }
     group(
         &page,
         &tr("zoom.behavior"),
         &[
             row(&tr("zoom.start"), Some(&tr("zoom.start.sub")), &level.1),
             row(&tr("zoom.animate"), Some(&tr("zoom.animate.sub")), &animate),
+            row(&tr("zoom.flashlight"), Some(&tr("zoom.flashlight.sub")), &flashlight),
         ],
     );
 
@@ -154,6 +166,10 @@ fn zoom_page(app: &Rc<App>) -> (gtk::ScrolledWindow, gtk::Image) {
             ("zoom.ctl.zoom", &["@key.wheel", "↑", "↓"], OR),
             ("zoom.ctl.pan", &["@key.move_mouse"], ""),
             ("zoom.ctl.freeze", &["@key.left_click"], ""),
+            ("zoom.ctl.flashlight", &["F"], ""),
+            ("zoom.ctl.mirror", &["M", "V"], "/"),
+            ("zoom.ctl.boards", &["W", "K"], OR),
+            ("zoom.ctl.flashlight_size", &["F+@key.wheel"], ""),
             ("zoom.ctl.exit", &["Esc", "@key.right_click"], OR),
         ],
     );

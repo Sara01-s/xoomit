@@ -19,10 +19,46 @@ use crate::config::{self, Config};
 
 pub type SharedConfig = Rc<RefCell<Config>>;
 
-const ZOOM_MIN: f64 = 1.0;
+/// Below 1x the screenshot shrinks to the middle of its monitor, on the
+/// theme's background color.
+const ZOOM_MIN: f64 = 0.25;
 const ZOOM_MAX: f64 = 16.0;
 /// Multiplier for one wheel notch / arrow key press.
 const ZOOM_STEP: f64 = 1.25;
+
+// Flashlight (hold F while zoomed), after tsoding's boomer: everything but a
+// circle around the pointer goes dark.
+/// Darkness outside the circle (boomer uses 0.8).
+const FL_SHADOW: f64 = 0.8;
+/// Fade speed of the darkness, per second (0 to 0.8 in about 0.13 s).
+const FL_FADE: f64 = 6.0;
+/// Radius in screenshot pixels: on screen it grows with the zoom.
+const FL_RADIUS: f64 = 200.0;
+const FL_RADIUS_MIN: f64 = 20.0;
+const FL_RADIUS_MAX: f64 = 2000.0;
+/// One wheel notch pushes the radius with this speed (px/s), which then
+/// slows down by `FL_FRICTION` per second: about 25 px per notch, smoothly.
+const FL_PUSH: f64 = 250.0;
+const FL_FRICTION: f64 = 10.0;
+
+struct Flashlight {
+    /// The light is on (F held, or switched on with F in toggle mode).
+    on: bool,
+    /// F is physically down (key repeat sends more presses; only the first counts).
+    f_down: bool,
+    /// Current darkness, fades towards FL_SHADOW or 0.
+    shadow: f64,
+    radius: f64,
+    /// Radius speed from the wheel, in px/s.
+    speed: f64,
+}
+
+impl Flashlight {
+    fn settled(&self) -> bool {
+        let target = if self.on { FL_SHADOW } else { 0.0 };
+        self.shadow == target && self.speed.abs() < 1.0
+    }
+}
 
 #[derive(Clone, Copy, PartialEq)]
 enum Background {
@@ -49,6 +85,11 @@ struct Zoom {
     /// Zoom factor currently on screen; animates towards `target`.
     level: f64,
     target: f64,
+    /// Theme background color, shown around the screenshot below 1x.
+    background: gdk::RGBA,
+    /// Mirrored left to right (M) / upside down (V).
+    flip_h: bool,
+    flip_v: bool,
 }
 
 struct State {
@@ -65,8 +106,11 @@ struct State {
     screenshot: Option<cairo::ImageSurface>,
     background: Background,
     zoom: Zoom,
-    /// A tick callback is running to animate the zoom level.
+    /// A tick callback is running to animate the zoom level / flashlight.
     animating: bool,
+    /// Frame time of the last animation tick (µs), for the flashlight.
+    last_tick: Option<i64>,
+    flashlight: Flashlight,
     config: SharedConfig,
     /// While recording: the yellow frame and the recorded area inside it.
     recording_frame: Option<(gdk::Rectangle, gdk::Rectangle)>,
@@ -100,8 +144,13 @@ impl Overlay {
                 pointer: (0.0, 0.0),
                 level: 1.0,
                 target: 1.0,
+                background: gdk::RGBA::BLACK,
+                flip_h: false,
+                flip_v: false,
             },
             animating: false,
+            last_tick: None,
+            flashlight: Flashlight { on: false, f_down: false, shadow: 0.0, radius: FL_RADIUS, speed: 0.0 },
             config,
             recording_frame: None,
         }));
@@ -132,13 +181,14 @@ impl Overlay {
         // --- painting ---
         {
             let st = state.clone();
-            win.connect_draw(move |_, cr| {
-                let s = st.borrow();
+            win.connect_draw(move |w, cr| {
+                let mut s = st.borrow_mut();
                 cr.set_operator(cairo::Operator::Source);
                 if s.mode == Mode::Zoom {
                     if let Some(src) = &s.zoom.source {
                         paint_zoomed(cr, src, &s.zoom);
                     }
+                    paint_flashlight(cr, &s);
                     return Propagation::Proceed;
                 }
                 match (s.background, &s.screenshot) {
@@ -150,7 +200,8 @@ impl Overlay {
                 }
                 cr.paint().ok();
                 cr.set_operator(cairo::Operator::Over);
-                s.canvas.render(cr);
+                let (ww, wh) = (w.allocated_width(), w.allocated_height());
+                s.canvas.render(cr, ww, wh);
                 if s.typing {
                     s.canvas.render_caret(cr);
                 } else if let Some(pos) = s.cursor {
@@ -199,10 +250,22 @@ impl Overlay {
                     }
                     Mode::Draw { .. } => {
                         let old = s.cursor.replace(ev.position());
+                        let r = indicator_radius(&s);
                         if ev.state().contains(gdk::ModifierType::BUTTON1_MASK) {
                             let tool = tool_for(ev.state(), s.tab_down, s.eraser);
+                            let before = (s.canvas.current_tool(), s.canvas.current_bounds());
                             s.canvas.update(tool, ev.position());
-                            w.queue_draw();
+                            if before.0 != Some(tool) {
+                                w.queue_draw();
+                            } else {
+                                // Only what changed: the old and new shape, or the new segment.
+                                for b in [before.1, s.canvas.current_bounds()].into_iter().flatten() {
+                                    w.queue_draw_area(b.0, b.1, b.2, b.3);
+                                }
+                                for p in old.into_iter().chain(s.cursor) {
+                                    queue_draw_around(w, p, r);
+                                }
+                            }
                         } else {
                             // Only the indicator moved: repaint just around it.
                             let r = indicator_radius(&s);
@@ -242,8 +305,18 @@ impl Overlay {
                 let mode = st.borrow().mode;
                 match mode {
                     Mode::Zoom => {
-                        st.borrow_mut().zoom.pointer = ev.position();
-                        zoom_by(w, &st, ZOOM_STEP.powf(step));
+                        let flashlight = {
+                            let mut s = st.borrow_mut();
+                            s.zoom.pointer = ev.position();
+                            s.flashlight.on
+                        };
+                        if flashlight {
+                            // With F held the wheel sizes the light, not the zoom.
+                            st.borrow_mut().flashlight.speed += FL_PUSH * step;
+                            start_animation(w, &st);
+                        } else {
+                            zoom_by(w, &st, ZOOM_STEP.powf(step));
+                        }
                     }
                     Mode::Draw { .. } => {
                         let mut s = st.borrow_mut();
@@ -327,6 +400,36 @@ impl Overlay {
                         k::Escape => exit(w, &mut st.borrow_mut()),
                         k::Up | k::KP_Add | k::plus => zoom_by(w, &st, ZOOM_STEP),
                         k::Down | k::KP_Subtract | k::minus => zoom_by(w, &st, 1.0 / ZOOM_STEP),
+                        // Boards: the whole screen white / black, to draw on.
+                        k::w | k::W | k::k | k::K if !ctrl => {
+                            let board = if key == k::w || key == k::W {
+                                Background::Whiteboard
+                            } else {
+                                Background::Blackboard
+                            };
+                            freeze_zoom(w, &st);
+                            st.borrow_mut().background = board;
+                            w.queue_draw();
+                        }
+                        k::m | k::M if !ctrl => {
+                            let mut s = st.borrow_mut();
+                            s.zoom.flip_h = !s.zoom.flip_h;
+                            w.queue_draw();
+                        }
+                        k::v | k::V if !ctrl => {
+                            let mut s = st.borrow_mut();
+                            s.zoom.flip_v = !s.zoom.flip_v;
+                            w.queue_draw();
+                        }
+                        // Key repeat sends more presses: only the first one counts.
+                        k::f | k::F if !ctrl && !st.borrow().flashlight.f_down => {
+                            let toggle = st.borrow().config.borrow().flashlight_toggle;
+                            let mut s = st.borrow_mut();
+                            s.flashlight.f_down = true;
+                            s.flashlight.on = if toggle { !s.flashlight.on } else { true };
+                            drop(s);
+                            start_animation(w, &st);
+                        }
                         _ => {}
                     }
                     return Propagation::Stop;
@@ -387,9 +490,20 @@ impl Overlay {
         }
         {
             let st = state.clone();
-            win.connect_key_release_event(move |_, ev| {
-                if ev.keyval() == k::Tab {
+            win.connect_key_release_event(move |w, ev| {
+                let key = ev.keyval();
+                if key == k::Tab {
                     st.borrow_mut().tab_down = false;
+                }
+                if key == k::f || key == k::F {
+                    let toggle = st.borrow().config.borrow().flashlight_toggle;
+                    let mut s = st.borrow_mut();
+                    s.flashlight.f_down = false;
+                    // In toggle mode releasing F changes nothing.
+                    if !toggle && std::mem::replace(&mut s.flashlight.on, false) {
+                        drop(s);
+                        start_animation(w, &st);
+                    }
                 }
                 Propagation::Stop
             });
@@ -470,6 +584,9 @@ impl Overlay {
                 pointer: (px, py),
                 level: 1.0,
                 target: start,
+                background: theme_background(&self.window),
+                flip_h: false,
+                flip_v: false,
             };
         }
         self.show(w, h);
@@ -500,8 +617,20 @@ fn paint_zoomed(cr: &cairo::Context, src: &cairo::ImageSurface, z: &Zoom) {
     let m = &z.monitor;
     let (mx, my) = (m.x() as f64, m.y() as f64);
     let (mw, mh) = (m.width() as f64, m.height() as f64);
-    let px = z.pointer.0.clamp(mx, mx + mw);
-    let py = z.pointer.1.clamp(my, my + mh);
+    // Zoomed in, the point under the pointer stays under it; zoomed out, the
+    // screenshot stays centred. Both are the plain screenshot at 1x.
+    let (mut px, mut py) = if z.level >= 1.0 {
+        (z.pointer.0.clamp(mx, mx + mw), z.pointer.1.clamp(my, my + mh))
+    } else {
+        (mx + mw / 2.0, my + mh / 2.0)
+    };
+    // Mirrored, moving the mouse to an edge still reveals the edge you see there.
+    if z.flip_h {
+        px = 2.0 * mx + mw - px;
+    }
+    if z.flip_v {
+        py = 2.0 * my + mh - py;
+    }
     let keep = 1.0 - 1.0 / z.level;
     // Top-left corner of the visible region, in screenshot coordinates.
     let (ox, oy) = (mx + (px - mx) * keep, my + (py - my) * keep);
@@ -509,57 +638,125 @@ fn paint_zoomed(cr: &cairo::Context, src: &cairo::ImageSurface, z: &Zoom) {
     cr.save().ok();
     cr.rectangle(mx, my, mw, mh);
     cr.clip();
+    if z.level < 1.0 {
+        let bg = &z.background;
+        cr.set_source_rgb(bg.red(), bg.green(), bg.blue());
+        cr.paint().ok();
+    }
+    if z.flip_h || z.flip_v {
+        let (cx, cy) = (mx + mw / 2.0, my + mh / 2.0);
+        cr.translate(cx, cy);
+        cr.scale(if z.flip_h { -1.0 } else { 1.0 }, if z.flip_v { -1.0 } else { 1.0 });
+        cr.translate(-cx, -cy);
+    }
     cr.translate(mx, my);
     cr.scale(z.level, z.level);
     cr.translate(-ox, -oy);
     cr.set_source_surface(src, 0.0, 0.0).ok();
     cr.source().set_filter(cairo::Filter::Good);
-    cr.paint().ok();
+    // Only this monitor's part of the screenshot (zoomed out, the rest is
+    // the background, not the neighbouring monitor).
+    cr.rectangle(mx, my, mw, mh);
+    cr.fill().ok();
     cr.restore().ok();
 }
 
 fn zoom_by(w: &gtk::Window, st: &Shared, factor: f64) {
     {
         let z = &mut st.borrow_mut().zoom;
-        z.target = (z.target * factor).clamp(ZOOM_MIN, ZOOM_MAX);
+        let next = (z.target * factor).clamp(ZOOM_MIN, ZOOM_MAX);
+        // Crossing 1x stops at 1x first: the untouched screen is easy to get back to.
+        let crosses = (z.target - 1.0) * (next - 1.0) < 0.0;
+        z.target = if crosses { 1.0 } else { next };
     }
     start_animation(w, st);
 }
 
-/// Smoothly moves `zoom.level` towards `zoom.target`, one step per frame.
+/// Animates, one step per frame, until everything settles: `zoom.level`
+/// towards `zoom.target`, and the flashlight's darkness and radius.
 fn start_animation(w: &gtk::Window, st: &Shared) {
     {
         let mut s = st.borrow_mut();
         if !s.config.borrow().zoom_animate {
             s.zoom.level = s.zoom.target;
-            w.queue_draw();
+        }
+        w.queue_draw();
+        if s.zoom.level == s.zoom.target && s.flashlight.settled() {
             return;
         }
     }
     if std::mem::replace(&mut st.borrow_mut().animating, true) {
         return; // already running
     }
+    st.borrow_mut().last_tick = None;
     let st = st.clone();
-    w.add_tick_callback(move |w, _| {
+    w.add_tick_callback(move |w, clock| {
         let mut s = st.borrow_mut();
         if s.mode != Mode::Zoom || !w.is_visible() {
             s.animating = false;
             return glib::ControlFlow::Break;
         }
+        let now = clock.frame_time();
+        let dt = s.last_tick.map_or(1.0 / 60.0, |t| ((now - t) as f64 / 1e6).clamp(0.0, 0.1));
+        s.last_tick = Some(now);
+
         let z = &mut s.zoom;
-        // Ease in log space so zooming in and out feel the same.
-        let (cur, tgt) = (z.level.ln(), z.target.ln());
-        let next = cur + (tgt - cur) * 0.3;
-        let done = (tgt - next).abs() < 0.002;
-        z.level = if done { z.target } else { next.exp() };
+        if z.level != z.target {
+            // Ease in log space so zooming in and out feel the same.
+            let (cur, tgt) = (z.level.ln(), z.target.ln());
+            let next = cur + (tgt - cur) * 0.3;
+            z.level = if (tgt - next).abs() < 0.002 { z.target } else { next.exp() };
+        }
+
+        let fl = &mut s.flashlight;
+        let target = if fl.on { FL_SHADOW } else { 0.0 };
+        fl.shadow = if fl.shadow < target {
+            (fl.shadow + FL_FADE * dt).min(target)
+        } else {
+            (fl.shadow - FL_FADE * dt).max(target)
+        };
+        if fl.speed.abs() >= 1.0 {
+            fl.radius = (fl.radius + fl.speed * dt).clamp(FL_RADIUS_MIN, FL_RADIUS_MAX);
+            fl.speed -= fl.speed * (FL_FRICTION * dt).min(1.0);
+        } else {
+            fl.speed = 0.0;
+        }
+
         w.queue_draw();
-        if done {
+        if s.zoom.level == s.zoom.target && s.flashlight.settled() {
             s.animating = false;
             glib::ControlFlow::Break
         } else {
             glib::ControlFlow::Continue
         }
     });
+}
+
+/// Darkens everything except a circle around the pointer. Hard edge, like boomer.
+fn paint_flashlight(cr: &cairo::Context, s: &State) {
+    let fl = &s.flashlight;
+    if fl.shadow <= 0.0 {
+        return;
+    }
+    let (x, y) = s.zoom.pointer;
+    cr.save().ok();
+    cr.set_operator(cairo::Operator::Over);
+    cr.new_path();
+    cr.rectangle(0.0, 0.0, 1e6, 1e6);
+    cr.new_sub_path();
+    cr.arc(x, y, fl.radius * s.zoom.level, 0.0, 2.0 * std::f64::consts::PI);
+    cr.set_fill_rule(cairo::FillRule::EvenOdd);
+    cr.set_source_rgba(0.0, 0.0, 0.0, fl.shadow);
+    cr.fill().ok();
+    cr.restore().ok();
+}
+
+/// The GTK theme's window background (Arc-Dark: #383c4a), for zooming out.
+fn theme_background(w: &gtk::Window) -> gdk::RGBA {
+    let ctx = w.style_context();
+    ctx.lookup_color("theme_bg_color")
+        .or_else(|| ctx.lookup_color("bg_color"))
+        .unwrap_or_else(|| gdk::RGBA::new(0.22, 0.235, 0.29, 1.0))
 }
 
 /// Left click while zoomed: bake the current view into a new screenshot and
@@ -699,6 +896,10 @@ fn exit(w: &gtk::Window, s: &mut State) {
     s.screenshot = None;
     s.zoom.source = None;
     s.background = Background::Screenshot;
+    s.flashlight.on = false;
+    s.flashlight.f_down = false;
+    s.flashlight.shadow = 0.0;
+    s.flashlight.speed = 0.0;
     w.hide();
 }
 

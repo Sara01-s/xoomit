@@ -55,6 +55,8 @@ pub struct Config {
     pub record_region_hotkey: String,
     pub zoom_start: f64,
     pub zoom_animate: bool,
+    /// Flashlight (F in zoom mode): false = on while F is held, true = F switches it on and off.
+    pub flashlight_toggle: bool,
     /// Color id from `canvas::COLORS`.
     pub color: String,
     pub pen_width: f64,
@@ -85,6 +87,7 @@ impl Default for Config {
             record_region_hotkey: DEFAULT_RECORD_REGION_HOTKEY.into(),
             zoom_start: 2.0,
             zoom_animate: true,
+            flashlight_toggle: false,
             color: "red".into(),
             pen_width: 5.0,
             eraser_size: 30.0,
@@ -147,6 +150,9 @@ impl Config {
         if let Ok(v) = kf.boolean("zoom", "animate") {
             c.zoom_animate = v;
         }
+        if let Some(v) = s("zoom", "flashlight") {
+            c.flashlight_toggle = v == "toggle";
+        }
         if let Some(v) = s("draw", "color").filter(|v| crate::canvas::color_by_id(v).is_some()) {
             c.color = v;
         }
@@ -198,6 +204,7 @@ impl Config {
         kf.set_string("zoom", "hotkey", &self.zoom_hotkey);
         kf.set_double("zoom", "start", self.zoom_start);
         kf.set_boolean("zoom", "animate", self.zoom_animate);
+        kf.set_string("zoom", "flashlight", if self.flashlight_toggle { "toggle" } else { "hold" });
         kf.set_string("draw", "hotkey", &self.draw_hotkey);
         kf.set_string("draw", "color", &self.color);
         kf.set_double("draw", "pen_width", self.pen_width);

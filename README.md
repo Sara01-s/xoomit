@@ -63,8 +63,12 @@ corrects them at every start if the binary moved.
 | Key | Action |
 |---|---|
 | Ctrl+1 (global) | Enter / leave zoom mode |
-| Mouse wheel / ↑ ↓ (zoom) | Zoom in / out (1x to 16x) |
+| Mouse wheel / ↑ ↓ (zoom) | Zoom in / out (0.25x to 16x; below 1x the screenshot shrinks onto the theme background) |
+| m / v (zoom) | Mirror left to right / upside down |
+| w / k (zoom) | Whole screen white / black, to draw on (same key again: the zoomed view; right click: live zoom) |
 | Left click (zoom) | Freeze the zoomed view and draw on it |
+| F (zoom) | Flashlight (held, or toggled on/off: see Zoom settings): everything but a circle around the pointer goes dark (after tsoding's [boomer](https://github.com/tsoding/boomer)) |
+| F + mouse wheel (zoom) | Flashlight size |
 | Esc / right click (zoom) | Leave zoom mode |
 | Right click (drawing on a zoom) | Back to live zoom (drawing is discarded) |
 | Ctrl+2 (global) | Enter / leave draw mode (takes a screenshot) |
