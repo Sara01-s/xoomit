@@ -3,6 +3,7 @@ name = "xoomit"
 version = "0.1.0"
 edition = "2021"
 description = "On-screen zoom and annotation tool for X11, inspired by ZoomIt"
+repository = "https://github.com/Sara01-s/xoomit"
 license = "GPL-2.0-or-later"
 readme = "README.md"
 keywords = ["zoom", "annotation", "presentation", "screen", "x11"]
