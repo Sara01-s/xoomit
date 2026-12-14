@@ -82,6 +82,15 @@ fn desktop_entry(comment: &str, exe: &str) -> String {
     )
 }
 
+/// The i3 `exec` line. i3 reads a double-quoted string as the whole command,
+/// so the command goes inside one pair of quotes (escaping `\` and `"` for i3)
+/// and the program path is single-quoted for the shell that runs it.
+fn i3_exec_line(path: &str) -> String {
+    let shell = format!("'{}' --hidden", one_line(path).replace('\'', "'\\''"));
+    let i3 = shell.replace('\\', "\\\\").replace('"', "\\\"");
+    format!("exec --no-startup-id \"{i3}\"")
+}
+
 /// Called at startup: if autostart is on, rewrite its entries in case the
 /// binary moved (e.g. it was just installed with `cargo install`).
 pub fn refresh() {
@@ -150,7 +159,7 @@ fn set_i3_exec(path: &PathBuf, on: bool) -> std::io::Result<()> {
         }
         lines.push(l);
     }
-    let exec = format!("exec --no-startup-id {} --hidden", exec_quote(&exe()));
+    let exec = i3_exec_line(&exe());
     if on {
         lines.push(I3_MARKER);
         lines.push(&exec);
@@ -179,7 +188,7 @@ mod tests {
         set_i3_exec(&path, true).unwrap(); // idempotent
         let on = std::fs::read_to_string(&path).unwrap();
         assert_eq!(on.matches(I3_MARKER).count(), 1);
-        assert!(on.contains("exec --no-startup-id \"") && on.contains("\" --hidden"));
+        assert!(on.contains("exec --no-startup-id \"'") && on.contains("' --hidden\"\n"));
         assert!(on.starts_with(original));
 
         set_i3_exec(&path, false).unwrap();
