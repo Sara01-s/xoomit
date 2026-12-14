@@ -1,6 +1,6 @@
 [package]
 name = "xoomit"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 description = "On-screen zoom and annotation tool for X11, inspired by ZoomIt"
 repository = "https://github.com/Sara01-s/xoomit"
