@@ -821,6 +821,10 @@ fn shortcut_editor(app: &Rc<App>, action: Action) -> (gtk::Box, gtk::Image) {
         let app = app.clone();
         let button = button.clone();
         reset.connect_clicked(move |_| {
+            if app.config.borrow().hotkey_taken(action, default) {
+                button.set_label(&tr("shortcut.taken_by_other"));
+                return;
+            }
             app.config.borrow_mut().set_hotkey(action, default.to_string());
             app.save();
             app.rebind();

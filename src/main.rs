@@ -199,6 +199,7 @@ impl App {
     }
 
     pub fn quit(&self) {
+        self.recorder.shutdown();
         if let Some(t) = self.tray.borrow().as_ref() {
             t.set_visible(false);
         }
@@ -342,7 +343,7 @@ fn startup(gapp: &gtk::Application) -> Rc<App> {
 
 fn main() {
     // --hidden (used by autostart): start in the background, no window.
-    let hidden = std::env::args().any(|a| a == "--hidden");
+    let hidden = std::env::args_os().any(|a| a == "--hidden");
 
     // Single instance: running xoomit again just opens the preferences of
     // the copy that is already running.
@@ -351,7 +352,16 @@ fn main() {
     {
         let app = app.clone();
         gapp.connect_startup(move |g| {
-            *app.borrow_mut() = Some(startup(g));
+            let a = startup(g);
+            // Ctrl+C / `kill` quit cleanly, which also stops a running recording.
+            for sig in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP] {
+                let a = a.clone();
+                glib::unix_signal_add_local(sig, move || {
+                    a.quit();
+                    glib::ControlFlow::Break
+                });
+            }
+            *app.borrow_mut() = Some(a);
             println!("xoomit running in the background. Use the tray icon or run xoomit again for the settings.");
         });
     }

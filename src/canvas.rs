@@ -274,7 +274,7 @@ impl Canvas {
         }
         let (x0, y0) = ((x0 - pad).floor() as i32, (y0 - pad).floor() as i32);
         let (x1, y1) = ((x1 + pad).ceil() as i32, (y1 + pad).ceil() as i32);
-        Some((x0, y0, x1 - x0, y1 - y0))
+        Some((x0, y0, x1.saturating_sub(x0), y1.saturating_sub(y0)))
     }
 
     /// Starts typing text at `p`; `right`: `p` is where every line ends.
@@ -292,6 +292,10 @@ impl Canvas {
 
     pub fn begin(&mut self, tool: Tool, p: (f64, f64)) {
         self.redo.clear();
+        if self.current.take().is_some_and(|s| s.is_freehand()) && self.live_drawn > 0 {
+            // The abandoned stroke was already painted into the cached layer.
+            self.invalidate();
+        }
         self.live_drawn = 0;
         self.current = Some(Stroke {
             tool,
@@ -337,6 +341,9 @@ impl Canvas {
     /// Mouse wheel: `steps` > 0 grows the size used by `tool`.
     pub fn resize(&mut self, tool: Tool, steps: f64) {
         let factor = 1.15f64.powf(steps);
+        if !factor.is_finite() {
+            return;
+        }
         match tool {
             Tool::Eraser => self.eraser_size = (self.eraser_size * factor).clamp(4.0, 400.0),
             Tool::Text => {
@@ -481,4 +488,52 @@ pub const COLORS: &[(&str, char, Rgba)] = &[
 
 pub fn color_by_id(id: &str) -> Option<Rgba> {
     COLORS.iter().find(|c| c.0 == id).map(|c| c.2)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn current_bounds_survives_extreme_coordinates() {
+        for p in [(f64::NAN, f64::NAN), (-1e12, -1e12), (1e12, 1e12), (f64::INFINITY, 0.0)] {
+            let mut c = Canvas::new();
+            c.begin(Tool::Line, p);
+            c.update(Tool::Line, (1e12, 1e12));
+            let _ = c.current_bounds(); // must not panic (debug overflow)
+        }
+    }
+
+    #[test]
+    fn resize_ignores_non_finite_steps() {
+        let mut c = Canvas::new();
+        let before = c.width;
+        c.resize(Tool::Pen, f64::NAN);
+        c.resize(Tool::Pen, f64::INFINITY);
+        assert!(c.width.is_finite());
+        assert_eq!(c.width, before);
+    }
+
+    #[test]
+    fn begin_over_a_freehand_stroke_leaves_no_ghost() {
+        let mut c = Canvas::new();
+        let mut out = cairo::ImageSurface::create(cairo::Format::ARgb32, 50, 50).unwrap();
+        let paint = |c: &mut Canvas, out: &mut cairo::ImageSurface| {
+            let cr = cairo::Context::new(&*out).unwrap();
+            cr.set_operator(cairo::Operator::Clear);
+            cr.paint().unwrap();
+            cr.set_operator(cairo::Operator::Over);
+            c.render(&cr, 50, 50);
+        };
+        c.begin(Tool::Pen, (5.0, 25.0));
+        c.update(Tool::Pen, (45.0, 25.0));
+        paint(&mut c, &mut out);
+        c.begin(Tool::ArrowHead, (5.0, 5.0)); // abandons the pen stroke
+        c.end();
+        paint(&mut c, &mut out);
+        out.flush();
+        let data = out.data().unwrap();
+        let px = &data[25 * 4 * 50 + 25 * 4..][..4];
+        assert_eq!(px, &[0, 0, 0, 0], "abandoned stroke still painted");
+    }
 }

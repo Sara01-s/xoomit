@@ -65,6 +65,8 @@ impl Grabber {
     fn grab(&mut self, bindings: &[Binding], tx: &glib::Sender<Msg>) -> Result<(), Box<dyn std::error::Error>> {
         for b in bindings {
             let ok = match self.keycode_for(b.keysym) {
+                // The same key twice would be grabbed fine but only the first would ever fire.
+                Some(kc) if self.active.iter().any(|(k, m, _)| *k == kc && *m == b.mods) => false,
                 Some(kc) => self.grab_one(kc, b.mods)?,
                 None => false,
             };

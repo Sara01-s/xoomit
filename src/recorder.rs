@@ -272,6 +272,7 @@ impl Recorder {
         }
         cmd.arg("-y").arg(&temp);
         cmd.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::piped());
+        die_with_parent(&mut cmd);
 
         let mut child = match cmd.spawn() {
             Ok(c) => c,
@@ -335,6 +336,13 @@ impl Recorder {
             me.changed();
             glib::ControlFlow::Continue
         });
+    }
+
+    /// Called when the app quits: an ongoing recording must not leave ffmpeg behind.
+    pub fn shutdown(&self) {
+        if matches!(*self.state.borrow(), State::Recording(_)) {
+            self.reset();
+        }
     }
 
     /// Back to idle, dropping the recording.
@@ -494,6 +502,7 @@ impl Recorder {
         cmd.args(["-hide_banner", "-loglevel", "error", "-nostats", "-progress", "pipe:1", "-y", "-i"]);
         cmd.arg(temp_file()).args(format.args()).arg(&path);
         cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        die_with_parent(&mut cmd);
         {
             let (progress, result, child) = (progress.clone(), result.clone(), child.clone());
             std::thread::spawn(move || {
@@ -588,6 +597,24 @@ fn copy_to_clipboard(path: &Path) {
 }
 
 /// Runs the export ffmpeg, reporting its position (µs) in `progress`.
+/// Makes the kernel SIGTERM the child if xoomit dies for any reason (SIGKILL,
+/// panic, crash), so a recording ffmpeg is never left running on its own.
+fn die_with_parent(cmd: &mut Command) {
+    use std::os::unix::process::CommandExt;
+    // SAFETY: only async-signal-safe prctl/getppid are called between fork and exec.
+    unsafe {
+        let parent = libc::getpid();
+        cmd.pre_exec(move || {
+            libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM as libc::c_ulong);
+            // The parent may have died before prctl took effect.
+            if libc::getppid() != parent {
+                libc::raise(libc::SIGTERM);
+            }
+            Ok(())
+        });
+    }
+}
+
 fn run_export(mut cmd: Command, progress: &AtomicU64, slot: &Mutex<Option<Child>>) -> Result<(), String> {
     let mut child = cmd.spawn().map_err(|e| e.to_string())?;
     let stdout = child.stdout.take();
@@ -774,4 +801,52 @@ fn error_dialog(title: &str, details: &str) {
     d.set_keep_above(true);
     d.connect_response(|d, _| unsafe { d.destroy() });
     d.show_all();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn alive(pid: i32) -> bool {
+        // Zombies count as dead: we only care that the process stopped running.
+        std::fs::read_to_string(format!("/proc/{pid}/stat"))
+            .map(|s| !s.contains(") Z") && !s.contains(") X"))
+            .unwrap_or(false)
+    }
+
+    #[test]
+    fn child_dies_with_its_parent() {
+        let mut fds = [0i32; 2];
+        unsafe { assert_eq!(libc::pipe(fds.as_mut_ptr()), 0) };
+        let intermediate = unsafe { libc::fork() };
+        if intermediate == 0 {
+            // Intermediate parent: spawn the long-lived child, report its pid, die.
+            let mut cmd = Command::new("sleep");
+            cmd.arg("60");
+            die_with_parent(&mut cmd);
+            let pid = cmd.spawn().map(|c| c.id() as i32).unwrap_or(-1);
+            unsafe {
+                libc::write(fds[1], &pid as *const i32 as *const libc::c_void, 4);
+                libc::_exit(0);
+            }
+        }
+        let mut pid = 0i32;
+        unsafe {
+            assert_eq!(libc::read(fds[0], &mut pid as *mut i32 as *mut libc::c_void, 4), 4);
+            libc::waitpid(intermediate, std::ptr::null_mut(), 0);
+        }
+        assert!(pid > 0);
+        let mut gone = false;
+        for _ in 0..50 {
+            if !alive(pid) {
+                gone = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        if !gone {
+            unsafe { libc::kill(pid, libc::SIGKILL) };
+        }
+        assert!(gone, "child outlived its parent");
+    }
 }

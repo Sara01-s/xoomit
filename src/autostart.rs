@@ -37,6 +37,43 @@ fn exe() -> String {
         .unwrap_or_else(|| "xoomit".into())
 }
 
+/// Collapses line breaks so a value can never start a new key.
+fn one_line(s: &str) -> String {
+    s.chars().map(|c| if c == '\n' || c == '\r' { ' ' } else { c }).collect()
+}
+
+/// Quotes a program path for an `Exec=` line (XDG Desktop Entry spec).
+fn exec_quote(path: &str) -> String {
+    let mut out = String::from("\"");
+    for c in one_line(path).chars() {
+        match c {
+            '"' | '`' | '$' | '\\' => {
+                out.push('\\');
+                out.push(c);
+            }
+            '%' => out.push_str("%%"),
+            _ => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+fn desktop_entry(comment: &str, exe: &str) -> String {
+    format!(
+        "[Desktop Entry]\n\
+         Type=Application\n\
+         Name=xoomit\n\
+         Comment={}\n\
+         Exec={} --hidden\n\
+         Icon=zoom-in\n\
+         Terminal=false\n\
+         X-GNOME-Autostart-enabled=true\n",
+        one_line(comment),
+        exec_quote(exe)
+    )
+}
+
 /// Called at startup: if autostart is on, rewrite its entries in case the
 /// binary moved (e.g. it was just installed with `cargo install`).
 pub fn refresh() {
@@ -55,18 +92,7 @@ pub fn set_enabled(on: bool) -> std::io::Result<()> {
     let path = desktop_file();
     if on {
         std::fs::create_dir_all(path.parent().unwrap())?;
-        let entry = format!(
-            "[Desktop Entry]\n\
-             Type=Application\n\
-             Name=xoomit\n\
-             Comment={}\n\
-             Exec=\"{}\" --hidden\n\
-             Icon=zoom-in\n\
-             Terminal=false\n\
-             X-GNOME-Autostart-enabled=true\n",
-            crate::i18n::tr("autostart.comment"),
-            exe()
-        );
+        let entry = desktop_entry(&crate::i18n::tr("autostart.comment"), &exe());
         if std::fs::read_to_string(&path).ok().as_deref() != Some(entry.as_str()) {
             std::fs::write(&path, entry)?;
         }
@@ -105,7 +131,10 @@ fn set_i3_exec(path: &PathBuf, on: bool) -> std::io::Result<()> {
     for l in text.lines() {
         if skip_next {
             skip_next = false;
-            continue;
+            // Only drop the line if it really is our exec; never user lines.
+            if l.starts_with("exec ") && l.contains("--hidden") {
+                continue;
+            }
         }
         if l == I3_MARKER {
             skip_next = true;
@@ -113,7 +142,7 @@ fn set_i3_exec(path: &PathBuf, on: bool) -> std::io::Result<()> {
         }
         lines.push(l);
     }
-    let exec = format!("exec --no-startup-id \"{}\" --hidden", exe());
+    let exec = format!("exec --no-startup-id {} --hidden", exec_quote(&exe()));
     if on {
         lines.push(I3_MARKER);
         lines.push(&exec);
@@ -148,5 +177,30 @@ mod tests {
         set_i3_exec(&path, false).unwrap();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn desktop_entry_cannot_gain_extra_keys() {
+        let e = desktop_entry("hi\nExec=/bin/evil\r\nX=1", "/we ird\"$x%f`\nExec=/bin/evil2/xoomit");
+        let keys: Vec<&str> = e.lines().collect();
+        assert_eq!(keys.iter().filter(|l| l.starts_with("Exec=")).count(), 1);
+        assert_eq!(keys.iter().filter(|l| l.starts_with("X=")).count(), 0);
+        assert!(e.contains(r#"Exec="/we ird\"\$x%%f\` Exec=/bin/evil2/xoomit" --hidden"#), "{e}");
+    }
+
+    #[test]
+    fn i3_removal_keeps_user_lines_after_the_marker() {
+        let dir = std::env::temp_dir().join(format!("xoomit-test-keep-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config");
+        std::fs::write(&path, format!("a\n{I3_MARKER}\nbindsym important\nb\n")).unwrap();
+        set_i3_exec(&path, false).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "a\nbindsym important\nb\n");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn i3_exec_line_stays_on_one_line() {
+        assert!(!exec_quote("/a\nexec evil").contains('\n'));
     }
 }

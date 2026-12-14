@@ -812,5 +812,6 @@ dependencies = [
  "cairo-rs",
  "gtk",
  "gtk-sys",
+ "libc",
  "x11rb",
 ]

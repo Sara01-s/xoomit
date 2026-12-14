@@ -14,6 +14,7 @@ include = ["src/**/*.rs", "locales/*", "Cargo.toml", "Cargo.lock", "README.md"]
 gtk = "0.18"        # GTK3: overlay window and event loop
 cairo-rs = "0.18"   # 2D drawing (must match the version gtk 0.18 uses)
 x11rb = "0.13"      # global hotkeys via XGrabKey
+libc = "0.2"        # PR_SET_PDEATHSIG: ffmpeg children must not outlive xoomit
 gtk-sys = "0.18"     # GtkStatusIcon (XEmbed tray icon, the kind i3bar shows), not wrapped by gtk-rs
 
 # `cargo install --path .` builds this profile: small, fast binary.
