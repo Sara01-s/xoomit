@@ -1,14 +1,12 @@
 <div align="center">
-  <a href="https://www.youtube.com/watch?v=VBC0UVMmgaU">
-    <img src="https://img.youtube.com/vi/VBC0UVMmgaU/maxresdefault.jpg" width="640">
-  </a>
-  <br>
-  ▶️ Click the image to watch a demo
+  <img src="assets/demo.gif" width="640">
 </div>
 
 On-screen zoom and annotation tool for X11 (and XWayland), in Rust with GTK 3.
 Based on [ZoomIt](https://learn.microsoft.com/en-us/sysinternals/downloads/zoomit)
 by Microsoft Sysinternals; independent, not affiliated.
+
+Also the flashlight feature is based on [boomer](https://github.com/tsoding/boomer).
 
 - **Zoom** (Ctrl+1): magnify the monitor under the pointer; click to freeze and draw.
 - **Live zoom** (Ctrl+4): magnify while everything keeps working.
