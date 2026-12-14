@@ -10,8 +10,9 @@ Also the flashlight feature is based on [boomer](https://github.com/tsoding/boom
 
 - **Zoom** (Ctrl+1): magnify the monitor under the pointer; click to freeze and draw.
 - **Live zoom** (Ctrl+4): magnify while everything keeps working.
-- **Draw** (Ctrl+2): pen, shapes, arrows, text, eraser, whiteboard.
-- **Record** (Ctrl+5 monitor, Ctrl+Shift+5 area): MP4, WebM, MKV or GIF, via ffmpeg.
+- **Draw** (Ctrl+2): pen, shapes, arrows, text, eraser, whiteboard, rotate the view (Ctrl+R).
+- **Record** (Ctrl+5 monitor, Ctrl+Shift+5 area): MP4, WebM, MKV or GIF, via ffmpeg;
+  optional microphone and copy to clipboard.
 
 Tray icon, autostart, preferences window (shortcuts, colors, language, theme;
 saved in `~/.config/xoomit/config.ini`). English and Spanish; more languages are
@@ -64,22 +65,31 @@ compositor required. For an app launcher entry, run `./install-launcher.sh`.
 | Shift+drag | Line |
 | Ctrl+drag | Rectangle |
 | Tab+drag | Ellipse |
-| Ctrl+Shift+drag | Arrow |
+| Ctrl+Shift+drag | Arrow (head where you start) |
+| Ctrl+Shift+right drag | Freehand line ending in an arrow head |
 | `r` `g` `b` `o` `y` `p` | Colors |
 | `e` | Eraser |
-| `t` | Text |
+| `t` / Ctrl+T | Text / right-aligned text (the pointer is where lines end) |
 | Wheel | Brush size |
+| Ctrl+R | Rotate the view with the mouse; press again or click to fix it |
+| Ctrl+Shift+R | Back to upright |
 | Ctrl+Z / Ctrl+Y | Undo / redo |
 | Delete | Clear |
 | `w` / `k` | White / black board |
+| Right click | Back to zoom, if you came from it |
+| Esc | Leave |
+
+While typing text: Enter new line, Backspace delete, wheel font size, Esc or click to finish.
 
 ### Zoom (frozen)
 
 | Keys | Action |
 | --- | --- |
-| Wheel | Zoom level |
-| `f` | Flashlight |
-| `m` / `v` | Mirror |
+| Wheel, ↑ ↓ | Zoom level |
+| Move the mouse | Move the view |
+| `f` | Flashlight (F+wheel: its size) |
+| `m` / `v` | Mirror left-right / upside down |
+| `w` / `k` | White / black board, to draw on |
 | Esc / right click | Exit |
 
 ### Live zoom
@@ -87,7 +97,17 @@ compositor required. For an app launcher entry, run `./install-launcher.sh`.
 | Keys | Action |
 | --- | --- |
 | Ctrl+Wheel, Ctrl+↑ ↓ | Zoom level |
-| `f` | Flashlight |
-| Esc | Exit |
+| `f` | Flashlight (F+wheel: its size) |
+| Ctrl+1 | Freeze as a still zoom, same level |
+| Ctrl+2 | Freeze and draw on it |
+| Esc, Ctrl+4 | Exit |
+
+### Record area
+
+| Keys | Action |
+| --- | --- |
+| Drag | Choose the area |
+| Click | Record the whole screen |
+| Esc / right click | Cancel |
 
 > **AI:X**: this project was made with AI assistance. See <https://0rwx.com/>.
