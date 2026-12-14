@@ -1,3 +1,11 @@
+// xoomit - On-screen zoom and annotation tool for X11
+// Copyright (C) 2026 Sara01-s
+//
+// This program is free software; you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation; either version 2 of the License, or
+// (at your option) any later version.
+
 //! Global hotkeys on X11 using XGrabKey on the root window.
 //!
 //! Runs on its own thread with its own X connection. The main thread sends

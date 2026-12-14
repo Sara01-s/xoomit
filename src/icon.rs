@@ -1,3 +1,11 @@
+// xoomit - On-screen zoom and annotation tool for X11
+// Copyright (C) 2026 Sara01-s
+//
+// This program is free software; you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation; either version 2 of the License, or
+// (at your option) any later version.
+
 //! xoomit's icon, drawn with cairo so it scales to any size without
 //! shipping image files: a magnifying glass with a pen stroke inside,
 //! in Arc's foreground grey and accent blue.

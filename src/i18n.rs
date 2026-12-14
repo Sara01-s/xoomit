@@ -1,3 +1,11 @@
+// xoomit - On-screen zoom and annotation tool for X11
+// Copyright (C) 2026 Sara01-s
+//
+// This program is free software; you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation; either version 2 of the License, or
+// (at your option) any later version.
+
 //! Interface translations. Each language is a plain `key = text` file in
 //! `locales/` (see locales/README.md). The built-in ones are compiled in;
 //! files in ~/.local/share/xoomit/locales/ are loaded at runtime, so a

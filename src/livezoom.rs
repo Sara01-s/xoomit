@@ -1,3 +1,11 @@
+// xoomit - On-screen zoom and annotation tool for X11
+// Copyright (C) 2026 Sara01-s
+//
+// This program is free software; you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation; either version 2 of the License, or
+// (at your option) any later version.
+
 //! Live zoom (Ctrl+4): the monitor under the pointer stays magnified while
 //! everything on it keeps working (videos play, you can type and click).
 //!

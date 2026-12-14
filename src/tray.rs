@@ -1,3 +1,11 @@
+// xoomit - On-screen zoom and annotation tool for X11
+// Copyright (C) 2026 Sara01-s
+//
+// This program is free software; you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation; either version 2 of the License, or
+// (at your option) any later version.
+
 //! Tray icon. Uses GtkStatusIcon (XEmbed), the protocol i3bar, polybar,
 //! tint2, XFCE and most X11 panels understand. gtk-rs does not wrap it any
 //! more, so it is driven through gtk-sys and GObject signals.
