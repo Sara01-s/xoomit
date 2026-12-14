@@ -1,6 +1,6 @@
 pkgbase = xoomit
 	pkgdesc = ZoomIt alternative for Linux: on-screen zoom, annotation and screen recorder for X11
-	pkgver = 0.1.2
+	pkgver = 0.1.3
 	pkgrel = 1
 	url = https://github.com/Sara01-s/xoomit
 	arch = x86_64
@@ -10,7 +10,7 @@ pkgbase = xoomit
 	depends = gtk3
 	depends = libx11
 	optdepends = ffmpeg: screen recording
-	source = xoomit-0.1.2.tar.gz::https://github.com/Sara01-s/xoomit/archive/refs/tags/v0.1.2.tar.gz
-	sha256sums = e9da85ff440934b6c91c41476513f614b382573cdac7c29b7b052f2048ceaed7
+	source = xoomit-0.1.3.tar.gz::https://github.com/Sara01-s/xoomit/archive/refs/tags/v0.1.3.tar.gz
+	sha256sums = ec0145fcf34044f95da2ecdd9472a33f55cbe468efca6f843f6551211eb7b4e8
 
 pkgname = xoomit
