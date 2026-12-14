@@ -1,0 +1,38 @@
+# Maintainer: Sara01 <saraosses01@gmail.com>
+pkgname=xoomit
+pkgver=0.1.2
+pkgrel=1
+pkgdesc='ZoomIt alternative for Linux: on-screen zoom, annotation and screen recorder for X11'
+arch=('x86_64' 'aarch64')
+url='https://github.com/Sara01-s/xoomit'
+license=('GPL-2.0-or-later')
+depends=('gtk3' 'libx11')
+makedepends=('cargo')
+optdepends=('ffmpeg: screen recording')
+source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
+sha256sums=('e9da85ff440934b6c91c41476513f614b382573cdac7c29b7b052f2048ceaed7')
+
+prepare() {
+  cd "$pkgname-$pkgver"
+  export RUSTUP_TOOLCHAIN=stable
+  cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+build() {
+  cd "$pkgname-$pkgver"
+  export RUSTUP_TOOLCHAIN=stable
+  export CARGO_TARGET_DIR=target
+  cargo build --frozen --release
+}
+
+package() {
+  cd "$pkgname-$pkgver"
+  install -Dm755 "target/release/$pkgname" "$pkgdir/usr/bin/$pkgname"
+  install -Dm644 xoomit.desktop "$pkgdir/usr/share/applications/xoomit.desktop"
+  for f in assets/icons/xoomit-*.png; do
+    size="${f##*-}"; size="${size%.png}"
+    install -Dm644 "$f" "$pkgdir/usr/share/icons/hicolor/${size}x${size}/apps/xoomit.png"
+  done
+  install -Dm644 assets/icons/xoomit.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/xoomit.svg"
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}
