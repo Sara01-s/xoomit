@@ -1,0 +1,23 @@
+[package]
+name = "xoomit"
+version = "0.1.0"
+edition = "2021"
+description = "On-screen zoom and annotation tool for X11, inspired by ZoomIt"
+license = "GPL-2.0-or-later"
+readme = "README.md"
+keywords = ["zoom", "annotation", "presentation", "screen", "x11"]
+categories = ["gui", "multimedia"]
+# Translations are compiled in with include_str!, so they must ship with the crate.
+include = ["src/**/*.rs", "locales/*", "Cargo.toml", "Cargo.lock", "README.md"]
+
+[dependencies]
+gtk = "0.18"        # GTK3: overlay window and event loop
+cairo-rs = "0.18"   # 2D drawing (must match the version gtk 0.18 uses)
+x11rb = "0.13"      # global hotkeys via XGrabKey
+gtk-sys = "0.18"     # GtkStatusIcon (XEmbed tray icon, the kind i3bar shows), not wrapped by gtk-rs
+
+# `cargo install --path .` builds this profile: small, fast binary.
+[profile.release]
+lto = "thin"
+strip = true
+codegen-units = 1

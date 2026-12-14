@@ -1,0 +1,168 @@
+# xoomit, español.
+# Formato: clave = texto. Las líneas que empiezan con # son comentarios.
+# Deja los {marcadores} tal cual. Ver locales/README.md.
+
+language.name = Español
+
+window.title = Preferencias de xoomit
+tab.zoom = Zoom
+tab.draw = Dibujo
+tab.text = Texto
+tab.record = Grabar
+tab.general = General
+tab.about = Acerca de
+
+common.shortcut = Atajo
+common.controls = Controles
+common.works_everywhere = Funciona en cualquier aplicación
+word.or = o
+
+key.wheel = Rueda
+key.move_mouse = Mover el ratón
+key.left_click = Clic izquierdo
+key.right_click = Clic derecho
+key.click = Clic
+key.drag = Arrastrar
+key.shift = Mayús
+key.delete = Supr
+key.enter = Intro
+key.backspace = Retroceso
+
+shortcut.unassigned = Sin asignar
+shortcut.press = Pulsa la combinación
+shortcut.need_modifier = Añade Ctrl, Alt o Super
+shortcut.taken_by_other = Lo usa otra acción
+shortcut.tooltip = Haz clic y pulsa la nueva combinación
+shortcut.in_use = Otra aplicación ya usa este atajo. Elige otro.
+shortcut.reset = Restablecer a {shortcut}
+
+zoom.description = Amplía la pantalla donde está el ratón. La vista sigue al ratón y, al hacer clic, se queda quieta para dibujar encima.
+zoom.toggle = Activar o salir del zoom
+zoom.behavior = Comportamiento
+zoom.start = Aumento inicial
+zoom.start.sub = Nivel de zoom al pulsar el atajo
+zoom.animate = Animación suave
+zoom.animate.sub = Transición al entrar, acercar y alejar
+zoom.ctl.zoom = Acercar o alejar
+zoom.ctl.pan = Desplazar la vista
+zoom.ctl.freeze = Congelar la imagen y dibujar encima
+zoom.ctl.exit = Salir del zoom
+
+draw.description = Congela la pantalla y dibuja encima con lápiz, líneas, figuras y goma. Al salir, el dibujo se descarta.
+draw.toggle = Activar o salir del dibujo
+draw.defaults = Valores iniciales
+draw.defaults.tooltip = Cada sesión empieza con estos valores; durante la sesión puedes cambiarlos con el teclado y la rueda
+draw.color = Color
+draw.pen_width = Grosor del lápiz
+draw.pen_width.sub = También para líneas y figuras
+draw.eraser_size = Tamaño de la goma
+draw.eraser_size.sub = Diámetro del círculo de la goma
+draw.color.tooltip = {color}  (tecla {key})
+draw.ctl.pen = Lápiz
+draw.ctl.line = Línea recta
+draw.ctl.rect = Rectángulo
+draw.ctl.ellipse = Elipse
+draw.ctl.eraser = Goma (actívala y desactívala)
+draw.ctl.size = Grosor del lápiz o tamaño de la goma
+draw.ctl.color = Cambiar de color
+draw.ctl.undo = Deshacer y rehacer
+draw.ctl.boards = Pizarra blanca o negra
+draw.ctl.clear = Borrar todo
+draw.ctl.back_to_zoom = Volver al zoom, si vienes de él
+draw.ctl.exit = Salir
+
+color.red = Rojo
+color.green = Verde
+color.blue = Azul
+color.orange = Naranja
+color.yellow = Amarillo
+color.pink = Rosa
+
+text.description = Escribe sobre la pantalla dentro del modo dibujo. Pulsa T y el texto empieza donde está el ratón, en el color actual.
+text.font = Fuente
+text.font_row = Fuente y tamaño inicial
+text.font_row.sub = Durante la escritura el tamaño se cambia con la rueda
+text.font_dialog = Fuente del texto
+text.ctl.start = Empezar a escribir en el puntero
+text.ctl.newline = Nueva línea
+text.ctl.backspace = Borrar la última letra
+text.ctl.size = Tamaño de letra
+text.ctl.finish = Terminar el texto
+
+record.description = Graba la pantalla en un archivo de vídeo. Un marco amarillo muestra lo que se está grabando; el marco no sale en el vídeo. Pulsa el atajo otra vez para parar y elegir dónde guardarlo.
+record.toggle = Grabar la pantalla
+record.toggle.sub = El monitor donde está el ratón. Con el mismo atajo se detiene.
+record.toggle_region = Grabar una zona
+record.toggle_region.sub = Se elige con el ratón. Con el mismo atajo se detiene.
+record.video = Grabación
+record.mic = Grabar el micrófono
+record.mic.sub = Usa el dispositivo de entrada predeterminado
+record.scale = Escala de resolución
+record.scale.sub = {size} en tu pantalla principal. Los valores bajos dan archivos más pequeños; las proporciones se mantienen.
+record.fps = Fotogramas por segundo
+record.fps.sub = Menos fotogramas dan archivos más pequeños
+record.fps.value = {fps} fps
+record.saving_group = Guardado
+record.folder = Carpeta
+record.folder.sub = Donde se abre el diálogo de guardar. El nombre y el formato se eligen al parar.
+record.picking = Al elegir una zona
+record.ctl.area = Elegir la zona a grabar
+record.ctl.screen = Grabar la pantalla entera
+record.ctl.cancel = Cancelar
+record.select_hint = Arrastra para elegir la zona a grabar\nHaz clic para grabar esta pantalla entera, Esc para cancelar
+record.save_title = Guardar grabación
+record.save = Guardar
+record.discard = Descartar
+record.discard_confirm = ¿Descartar esta grabación?
+record.discard_confirm.sub = El vídeo se borrará.
+record.keep = Conservarla
+record.file_name = Grabación {date}
+record.format.mp4 = Vídeo MP4 (el más ligero, se reproduce en todas partes)
+record.format.webm = Vídeo WebM (para la web)
+record.format.mkv = Vídeo MKV
+record.format.gif = Animación GIF (sin sonido)
+record.saving = Guardando grabación
+record.saving.sub = Convirtiendo a {format}
+record.cancel = Cancelar
+record.saved = Grabación guardada
+record.open_folder = Abrir carpeta
+record.error = La grabación ha fallado
+record.no_ffmpeg = xoomit graba con ffmpeg, que no está instalado. Instálalo con tu gestor de paquetes y vuelve a intentarlo.
+record.mic_error = No se ha podido abrir el micrófono. Revisa la configuración de sonido o desactiva "Grabar el micrófono".
+record.save_error = No se ha podido guardar la grabación
+
+general.description = Cómo se inicia xoomit y cómo se ve.
+general.startup = Inicio
+general.autostart = Iniciar con el sistema
+general.autostart.sub = Arranca oculto en la bandeja al iniciar sesión
+general.tray = Bandeja del sistema
+general.tray_icon = Mostrar icono en la bandeja
+general.tray_icon.sub = Al cerrar esta ventana xoomit sigue funcionando. Sin icono, vuelve a abrir xoomit para ver estas preferencias.
+general.appearance = Apariencia
+general.theme = Tema de las ventanas
+general.theme.arc = Arc-Dark
+general.theme.arc_light = Arc-Light
+general.theme.system = Tema del sistema
+general.theme.sub = Solo afecta a las ventanas de xoomit
+general.theme.no_arc = Arc no está instalado, se usa el tema del sistema
+general.language = Idioma
+general.language.system = Idioma del sistema
+general.language.sub = ¿Falta tu idioma? Las traducciones son archivos de texto, mira locales/README.md
+general.quit = Salir de xoomit
+
+about.version = Versión {version}
+about.description = Zoom, dibujo y texto sobre la pantalla para presentaciones, clases y demos. Inspirado en ZoomIt de Sysinternals.
+about.license = Licencia GPL 2.0 o posterior
+
+tray.tooltip = xoomit: zoom y dibujo en pantalla
+tray.zoom = Zoom
+tray.draw = Dibujar
+tray.record = Grabar pantalla
+tray.record_region = Grabar zona
+tray.stop = Parar grabación
+tray.mic = Grabar el micrófono
+tray.recording = Grabando {time}. {shortcut} la detiene.
+tray.preferences = Preferencias
+tray.quit = Salir
+
+autostart.comment = Zoom y anotaciones en pantalla

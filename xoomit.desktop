@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=xoomit
+Comment=On-screen zoom and annotation tool
+Exec=xoomit
+Icon=xoomit
+Terminal=false
+Categories=Utility;
+Keywords=zoom;annotate;draw;screen;presentation;

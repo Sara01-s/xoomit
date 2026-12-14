@@ -1,0 +1,29 @@
+# Configuración de bacon (https://dystroy.org/bacon/config/)
+# Uso: `bacon` en la raíz del proyecto. Teclas: c clippy, k check, r run, t test, d doc.
+
+default_job = "check"
+
+[jobs.check]
+command = ["cargo", "check", "--all-targets", "--color", "always"]
+need_stdout = false
+
+[jobs.clippy]
+command = ["cargo", "clippy", "--all-targets", "--color", "always"]
+need_stdout = false
+
+[jobs.test]
+command = ["cargo", "test", "--color", "always"]
+need_stdout = true
+
+[jobs.run]
+command = ["cargo", "run", "--color", "always"]
+need_stdout = true
+background = false
+on_change_strategy = "kill_then_restart"
+kill = ["kill", "-s", "INT"]
+
+[keybindings]
+c = "job:clippy"
+k = "job:check"
+r = "job:run"
+t = "job:test"

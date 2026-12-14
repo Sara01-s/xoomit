@@ -1,0 +1,4 @@
+# rust-analyzer usa su propio directorio de build (target/rust-analyzer)
+# para no competir por el lock de `target/` con `cargo run` y bacon.
+[cargo]
+targetDir = true
