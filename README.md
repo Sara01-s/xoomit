@@ -2,7 +2,10 @@
 <img src="assets/demo.gif" width="640">
 </div>
 
-On-screen zoom and annotation tool for X11 (and XWayland), in Rust with GTK 3.
+**xoomit is a ZoomIt alternative for Linux**: an on-screen zoom, live zoom,
+screen annotation (pen, shapes, arrows, text) and screen recorder tool for
+presentations, classes and demos. It runs on X11 (and XWayland), written in Rust
+with GTK 3, and works with any window manager, no compositor required.
 Based on [ZoomIt](https://learn.microsoft.com/en-us/sysinternals/downloads/zoomit)
 by Microsoft Sysinternals; independent, not affiliated.
 
@@ -17,6 +20,12 @@ Also the flashlight feature is based on [boomer](https://github.com/tsoding/boom
 Tray icon, autostart, preferences window (shortcuts, colors, language, theme;
 saved in `~/.config/xoomit/config.ini`). English and Spanish; more languages are
 text files, see [locales/README.md](locales/README.md).
+
+## Why xoomit
+
+- You want [ZoomIt](https://learn.microsoft.com/en-us/sysinternals/downloads/zoomit) on Linux: same workflow (zoom, draw, text, record), global shortcuts that work in any app.
+- Unlike [boomer](https://github.com/tsoding/boomer) it also draws, types text, rotates the view and records the screen.
+- Unlike Gromit-MPX it zooms, has a live zoom that keeps the screen usable, and records.
 
 ## Install
 

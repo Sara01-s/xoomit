@@ -2,11 +2,11 @@
 name = "xoomit"
 version = "0.1.2"
 edition = "2021"
-description = "On-screen zoom and annotation tool for X11, inspired by ZoomIt"
+description = "ZoomIt alternative for Linux: on-screen zoom, live zoom, annotation and screen recorder for X11"
 repository = "https://github.com/Sara01-s/xoomit"
 license = "GPL-2.0-or-later"
 readme = "README.md"
-keywords = ["zoom", "annotation", "presentation", "screen", "x11"]
+keywords = ["zoomit", "screen-zoom", "annotation", "presentation", "x11"]
 categories = ["gui", "multimedia"]
 # Translations are compiled in with include_str!, so they must ship with the crate.
 include = [
