@@ -1032,6 +1032,12 @@ pub(crate) fn capture_screen() -> Option<(cairo::ImageSurface, i32, i32)> {
     {
         let cr = cairo::Context::new(&surface).ok()?;
         cr.set_source_window(&root, 0.0, 0.0);
+        // cairo keeps a copy of the root window after reading it once and can't
+        // know that other programs draw there: without dropping that copy every
+        // capture would be the first one again.
+        let screen = cairo::SurfacePattern::try_from(cr.source()).ok()?.surface().ok()?;
+        screen.flush(); // drops the copy (mark_dirty needs it gone)
+        screen.mark_dirty();
         cr.paint().ok()?;
     }
     surface.flush();

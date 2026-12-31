@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.4
+
+- Fix zoom and draw showing the first screenshot again instead of a new one.
+
 ## 0.1.3
 
 - Package description and keywords on crates.io, README intro, changelog.
